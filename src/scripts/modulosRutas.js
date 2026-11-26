@@ -195,3 +195,52 @@ export function tieneAccesoModulo(secciones, seccionSlug, moduloSlug) {
     const objetivo = `/${String(seccionSlug || '').toLowerCase()}/${String(moduloSlug || '').toLowerCase()}`;
     return Boolean(resolverModuloPorRuta(secciones, objetivo));
 }
+
+const RUTAS_MODULO_VENTAS = [
+    { seccion: 'ventas-caja', modulo: 'ventas' },
+    { seccion: 'ventas-caja', modulo: 'registro-ventas' },
+    { seccion: 'ventas', modulo: 'ventas' },
+    { seccion: 'ventas', modulo: 'registro-ventas' },
+];
+
+const RUTAS_PERMITIDAS_OFFLINE_VENTAS = new Set([
+    '/ventas-caja/ventas',
+    '/ventas-caja/registro-ventas',
+    '/ventas/ventas',
+    '/ventas/registro-ventas',
+    '/registro-de-ventas',
+    '/registro-de-ventas/nueva',
+]);
+
+/**
+ * Devuelve la ruta principal del módulo de Ventas si el usuario tiene permiso de ventas,
+ * o `null` si no cuenta con ese permiso.
+ * @param {Array} secciones
+ * @returns {string | null}
+ */
+export function obtenerRutaVentasPermitida(secciones) {
+    for (const { seccion, modulo } of RUTAS_MODULO_VENTAS) {
+        if (tieneAccesoModulo(secciones, seccion, modulo)) {
+            return `/${seccion}/${modulo}`;
+        }
+    }
+    return null;
+}
+
+/**
+ * Indica si el usuario tiene permisos para acceder al módulo de Ventas.
+ * @param {Array} secciones
+ * @returns {boolean}
+ */
+export function tienePermisoVentas(secciones) {
+    return Boolean(obtenerRutaVentasPermitida(secciones));
+}
+
+/**
+ * Indica si la ruta actual corresponde al flujo de Ventas permitido en modo sin conexión.
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+export function esRutaPermitidaOfflineVentas(pathname) {
+    return RUTAS_PERMITIDAS_OFFLINE_VENTAS.has(limpiarPathname(pathname).toLowerCase());
+}

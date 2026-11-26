@@ -43,7 +43,9 @@ function guardarSecciones(secciones) {
 }
 
 export function SeccionesProvider({ estaLogeadoEn, children }) {
-    const [secciones, setSecciones] = useState([]);
+    const [secciones, setSecciones] = useState(() => (
+        estaLogeadoEn && !esUsuarioCliente() ? leerSeccionesGuardadas() || [] : []
+    ));
     const [cargandoSecciones, setCargandoSecciones] = useState(false);
     const [errorSecciones, setErrorSecciones] = useState(null);
 

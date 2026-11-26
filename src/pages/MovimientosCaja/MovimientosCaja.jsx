@@ -658,8 +658,9 @@ function DrawerDetalleMovimiento({ movimiento, opened, onClose, onValidar }) {
     const montoTotal = Number(movimiento?.monto ?? 0);
     const esEntrada = movimiento?.tipo === 'ENTRADA';
     const esValidado = movimiento?.estado === 'VALIDADO';
+    const esPendiente = movimiento?.estado === 'PENDIENTE';
     const cajaAbierta = movimiento?.aperturaCaja?.estado === 'ABIERTA';
-    const puedeValidar = !esValidado && cajaAbierta;
+    const puedeValidar = esPendiente && cajaAbierta;
 
     const desglose = useMemo(() => {
         if (!movimiento?.desglose) return null;
@@ -731,7 +732,7 @@ function DrawerDetalleMovimiento({ movimiento, opened, onClose, onValidar }) {
                     <Badge color={esEntrada ? 'green' : 'red'} variant="light" size="md" radius="sm">
                         {movimiento.tipo ?? '—'}
                     </Badge>
-                    <Badge color={esValidado ? 'green' : 'yellow'} variant="light" size="md" radius="sm">
+                    <Badge color={esValidado ? 'green' : esPendiente ? 'yellow' : 'gray'} variant="light" size="md" radius="sm">
                         {movimiento.estado ?? 'PENDIENTE'}
                     </Badge>
                 </Group>
@@ -1138,7 +1139,11 @@ export function MovimientosCaja() {
         const aperturaLabel = apertura
             ? `${apertura.caja?.nombre ?? 'Caja'} — ${formatearFechaHora(apertura.fechaApertura)}`
             : '—';
-        const esValidado = record.estado === 'VALIDADO';
+        const colorEstado = record.estado === 'VALIDADO'
+            ? 'green'
+            : record.estado === 'PENDIENTE'
+                ? 'yellow'
+                : 'gray';
 
         return {
             id:       record.id,
@@ -1168,7 +1173,7 @@ export function MovimientosCaja() {
                 </Group>
             ),
             estado: (
-                <Badge color={esValidado ? 'green' : 'yellow'} variant="light">
+                <Badge color={colorEstado} variant="light">
                     {record.estado ?? 'PENDIENTE'}
                 </Badge>
             ),
@@ -1388,6 +1393,20 @@ export function MovimientosCaja() {
                 drawerSize={740}
                 servicio={api.movimientoCaja}
                 columnas={COLUMNAS}
+                filters={[
+                    {
+                        key: 'estado',
+                        label: 'Estado',
+                        type: 'select',
+                        options: [
+                            { value: 'PENDIENTE', label: 'Pendiente' },
+                            { value: 'VALIDADO', label: 'Validado' },
+                            { value: 'ANULADO', label: 'Anulado' },
+                        ],
+                        getValue: (movimiento) => movimiento.estado,
+                        normalizeValue: (valor) => String(valor ?? '').toUpperCase(),
+                    },
+                ]}
                 campos={CAMPOS}
                 valoresIniciales={useMemo(() => ({
                     ...INICIAL,
@@ -1412,12 +1431,15 @@ export function MovimientosCaja() {
                     }
                     const mov = recordOriginal ?? fila?._recordOriginal ?? fila;
                     const esValidado = mov?.estado === 'VALIDADO';
+                    const esPendiente = mov?.estado === 'PENDIENTE';
                     const cajaAbierta = mov?.aperturaCaja?.estado === 'ABIERTA';
 
-                    const puedeValidar = !esValidado && cajaAbierta;
+                    const puedeValidar = esPendiente && cajaAbierta;
                     const tooltipValidar = esValidado
                         ? 'Movimiento ya validado y auditado'
-                        : (!cajaAbierta
+                        : mov?.estado === 'ANULADO'
+                            ? 'Movimiento anulado; no se puede validar'
+                            : (!cajaAbierta
                             ? 'No se puede validar si la caja no está abierta'
                             : 'Validar movimiento de caja');
 

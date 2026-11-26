@@ -38,10 +38,12 @@ import { SucursalCard } from '../../components/SucursalCard/SucursalCard.jsx';
 import { notifications } from '@mantine/notifications';
 import { useSecciones } from '../../context/SeccionesContext.jsx';
 import { useSucursal } from '../../context/SucursalContext.jsx';
+import { useOffline } from '../../context/OfflineContext.jsx';
 import { obtenerUsuarioActual, esUsuarioCliente } from '../../scripts/constantes.js';
 import { PortalClienteInicio } from './PortalClienteInicio.jsx';
 import { cambioNombreWeb } from '../../scripts/globales.js';
 import {
+    obtenerRutaVentasPermitida,
     resolverModuloPorRuta,
     resolverSeccionPorRuta,
     rutaModulo,
@@ -91,6 +93,13 @@ export function Dashboard({ children, onLogout }) {
     } = useSucursal();
 
     const { secciones, cargandoSecciones: cargando, errorSecciones: errorCarga } = useSecciones();
+    const { isOnline } = useOffline();
+
+    const rutaVentasOffline = useMemo(
+        () => (!isOnline && !esCliente ? obtenerRutaVentasPermitida(secciones) : null),
+        [isOnline, esCliente, secciones]
+    );
+    const modoSoloVentasOffline = Boolean(rutaVentasOffline);
 
     const tieneDashboardReportes = useMemo(
         () => tieneAccesoModulo(secciones, 'administracion', 'dashboard-reportes'),
@@ -115,7 +124,7 @@ export function Dashboard({ children, onLogout }) {
     const enInicio = location.pathname === '/' || Boolean(seccionActiva);
 
     cambioNombreWeb(
-        !sucursalConfirmada && !esCliente
+        !sucursalConfirmada && !esCliente && !modoSoloVentasOffline
             ? 'Seleccionar Sucursal'
             : !mostrarChildren
             ? seccionActiva?.nombre || 'Inicio'
@@ -123,6 +132,10 @@ export function Dashboard({ children, onLogout }) {
     );
 
     const irInicio = () => {
+        if (modoSoloVentasOffline && rutaVentasOffline) {
+            navigate(rutaVentasOffline);
+            return;
+        }
         navigate('/');
     };
 
@@ -142,30 +155,51 @@ export function Dashboard({ children, onLogout }) {
 
     const seccionContexto = moduloEnRuta?.seccion ?? seccionActiva;
 
-    const migas = [
-        {
-            label: 'Inicio',
-            icon: <IconHome size={14} />,
-            onClick: irInicio,
-        },
-    ];
+    const migas = modoSoloVentasOffline
+        ? [
+            {
+                label: 'Modo sin conexión',
+                onClick: null,
+            },
+            location.pathname.startsWith('/registro-de-ventas/nueva')
+                ? {
+                    label: 'Ventas',
+                    onClick: () => navigate(rutaVentasOffline),
+                }
+                : {
+                    label: 'Ventas',
+                    onClick: null,
+                },
+            ...(location.pathname.startsWith('/registro-de-ventas/nueva')
+                ? [{ label: 'Nueva venta', onClick: null }]
+                : []),
+        ]
+        : [
+            {
+                label: 'Inicio',
+                icon: <IconHome size={14} />,
+                onClick: irInicio,
+            },
+        ];
 
-    if (!sucursalConfirmada && !esCliente) {
-        migas.push({
-            label: 'Seleccionar Sucursal',
-        });
-    } else if (seccionContexto && (seccionActiva || moduloEnRuta)) {
-        const rutaSec = rutaSeccion(seccionContexto.nombre);
-        migas.push({
-            label: seccionContexto.nombre,
-            onClick: moduloEnRuta && rutaSec
-                ? () => navigate(rutaSec)
-                : null,
-        });
-    }
+    if (!modoSoloVentasOffline) {
+        if (!sucursalConfirmada && !esCliente) {
+            migas.push({
+                label: 'Seleccionar Sucursal',
+            });
+        } else if (seccionContexto && (seccionActiva || moduloEnRuta)) {
+            const rutaSec = rutaSeccion(seccionContexto.nombre);
+            migas.push({
+                label: seccionContexto.nombre,
+                onClick: moduloEnRuta && rutaSec
+                    ? () => navigate(rutaSec)
+                    : null,
+            });
+        }
 
-    if (sucursalConfirmada && moduloEnRuta?.modulo) {
-        migas.push({ label: moduloEnRuta.modulo.nombre, onClick: null });
+        if (sucursalConfirmada && moduloEnRuta?.modulo) {
+            migas.push({ label: moduloEnRuta.modulo.nombre, onClick: null });
+        }
     }
 
     const breadcrumbItems = migas.map((m, i) =>
@@ -195,7 +229,7 @@ export function Dashboard({ children, onLogout }) {
             return <PortalClienteInicio usuario={usuarioActual} />;
         }
 
-        if (!sucursalConfirmada) {
+        if (!sucursalConfirmada && !modoSoloVentasOffline) {
             return (
                 <>
                     <Text className={classes.pageTitle}>Seleccionar Sucursal de Operación</Text>
@@ -423,16 +457,20 @@ export function Dashboard({ children, onLogout }) {
                                         </Menu.Item>
                                     );
                                 })}
-                                <Menu.Divider />
-                                <Menu.Item
-                                    leftSection={<IconRefresh size={14} />}
-                                    onClick={() => {
-                                        desconfirmarSucursal();
-                                        navigate('/');
-                                    }}
-                                >
-                                    Cambiar de sucursal...
-                                </Menu.Item>
+                                {!modoSoloVentasOffline && (
+                                    <>
+                                        <Menu.Divider />
+                                        <Menu.Item
+                                            leftSection={<IconRefresh size={14} />}
+                                            onClick={() => {
+                                                desconfirmarSucursal();
+                                                navigate('/');
+                                            }}
+                                        >
+                                            Cambiar de sucursal...
+                                        </Menu.Item>
+                                    </>
+                                )}
                             </Menu.Dropdown>
                         </Menu>
                     )}
