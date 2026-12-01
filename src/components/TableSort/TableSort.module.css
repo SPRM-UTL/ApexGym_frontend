@@ -293,3 +293,159 @@
     }
   }
 }
+
+/* Vista adaptativa móvil (lista con filas expandibles) */
+.mobileList {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .scroll {
+    display: none !important;
+  }
+
+  .mobileList {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: var(--mantine-spacing-sm);
+    background: var(--ag-color-surface);
+  }
+
+  .mobileCard {
+    background: var(--ag-color-surface-elevated);
+    border: 1px solid var(--ag-color-border);
+    border-radius: 10px;
+    overflow: hidden;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .mobileCard[data-selected='true'] {
+    border-color: var(--ag-color-primary);
+    background: rgba(255, 106, 0, 0.04);
+  }
+
+  .mobileCardHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .mobileCardMain {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .mobileCardTitles {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .mobileCardTitle {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ag-color-black);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  .mobileCardSubtitle {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ag-text-muted);
+    line-height: 1.3;
+  }
+
+  .mobileCardMeta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .mobileCardStatus {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .mobileChevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ag-text-muted);
+  }
+
+  .mobileCardBody {
+    display: flex;
+    flex-direction: column;
+    padding: 0 14px 12px;
+    border-top: 1px solid var(--ag-color-border);
+  }
+
+  .mobileDetails {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mobileDetailRow {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--ag-color-border);
+    font-size: 13px;
+  }
+
+  .mobileDetailRow:last-child {
+    border-bottom: none;
+  }
+
+  .mobileDetailLabel {
+    color: var(--ag-text-muted);
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+
+  .mobileDetailValue {
+    color: var(--ag-color-black);
+    font-weight: 600;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+
+  .mobileCardActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 10px;
+    margin-top: 2px;
+    border-top: 1px solid var(--ag-color-border);
+  }
+
+  .mobileActionButton {
+    flex: 1 1 auto;
+  }
+
+  .mobileEmpty {
+    padding: 2rem var(--mantine-spacing-md);
+    text-align: center;
+    color: var(--ag-color-secondary);
+    font-weight: 600;
+    font-size: 13px;
+    background: var(--ag-color-surface-elevated);
+    border: 1px solid var(--ag-color-border);
+    border-radius: 10px;
+  }
+}
