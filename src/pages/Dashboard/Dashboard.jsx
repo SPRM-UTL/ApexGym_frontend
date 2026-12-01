@@ -27,6 +27,7 @@ import {
     IconHome,
     IconLayoutGrid,
     IconLogout,
+    IconQrcode,
     IconRefresh,
     IconUsers,
 } from '@tabler/icons-react';
@@ -46,10 +47,12 @@ import {
     resolverSeccionPorRuta,
     rutaModulo,
     rutaSeccion,
+    slugSeccion,
     tieneAccesoModulo,
 } from '../../scripts/modulosRutas.js';
 import classes from './Dashboard.module.css';
 import logoImg from '../../assets/apex_gym_large.png';
+import imgEntregasQr from '../../assets/modulo_entregas_qr.jpg';
 import OfflineStatusBar from '../../components/OfflineStatusBar/OfflineStatusBar.jsx';
 import NotificacionesFab from '../../components/NavbarNotificaciones/NotificacionesFab.jsx';
 
@@ -65,6 +68,9 @@ const iconoModulo = (nombre) => {
     }
     if (nombre === 'Pedidos de Compra') {
         return IconClipboardList;
+    }
+    if (nombre === 'Entregas QR') {
+        return IconQrcode;
     }
     return IconLayoutGrid;
 };
@@ -111,6 +117,13 @@ export function Dashboard({ children, onLogout }) {
         () => resolverModuloPorRuta(secciones, location.pathname),
         [secciones, location.pathname]
     );
+    const esEntregasQr = location.pathname.replace(/\/+$/, '') === '/ventas-caja/entregas-qr';
+    const puedeEntregasQr = useMemo(
+        () => tieneAccesoModulo(secciones, 'ventas-caja', 'ventas')
+            || tieneAccesoModulo(secciones, 'ventas-caja', 'registro-ventas')
+            || tieneAccesoModulo(secciones, 'gestion-clientes', 'accesos-visitas'),
+        [secciones]
+    );
 
     const mostrarChildren = !!children;
     const enInicio = location.pathname === '/' || Boolean(seccionActiva);
@@ -120,7 +133,7 @@ export function Dashboard({ children, onLogout }) {
             ? 'Seleccionar Sucursal'
             : !mostrarChildren
             ? seccionActiva?.nombre || 'Inicio'
-            : moduloEnRuta?.modulo?.nombre || null
+            : (esEntregasQr ? 'Entregas QR' : moduloEnRuta?.modulo?.nombre || null)
     );
 
     const irInicio = () => {
@@ -141,7 +154,11 @@ export function Dashboard({ children, onLogout }) {
         }
     };
 
-    const seccionContexto = moduloEnRuta?.seccion ?? seccionActiva;
+    const seccionEntregasQr = useMemo(
+        () => (esEntregasQr ? (secciones.find((s) => slugSeccion(s.nombre) === 'ventas-caja') ?? { nombre: 'Ventas y Caja' }) : null),
+        [esEntregasQr, secciones]
+    );
+    const seccionContexto = moduloEnRuta?.seccion ?? seccionActiva ?? seccionEntregasQr;
 
     const migas = [
         {
@@ -155,18 +172,18 @@ export function Dashboard({ children, onLogout }) {
         migas.push({
             label: 'Seleccionar Sucursal',
         });
-    } else if (seccionContexto && (seccionActiva || moduloEnRuta)) {
+    } else if (seccionContexto && (seccionActiva || moduloEnRuta || esEntregasQr)) {
         const rutaSec = rutaSeccion(seccionContexto.nombre);
         migas.push({
             label: seccionContexto.nombre,
-            onClick: moduloEnRuta && rutaSec
+            onClick: (moduloEnRuta || esEntregasQr) && rutaSec
                 ? () => navigate(rutaSec)
                 : null,
         });
     }
 
-    if (sucursalConfirmada && moduloEnRuta?.modulo) {
-        migas.push({ label: moduloEnRuta.modulo.nombre, onClick: null });
+    if (sucursalConfirmada && (moduloEnRuta?.modulo || esEntregasQr)) {
+        migas.push({ label: esEntregasQr ? 'Entregas QR' : moduloEnRuta.modulo.nombre, onClick: null });
     }
 
     const breadcrumbItems = migas.map((m, i) =>
@@ -307,13 +324,29 @@ export function Dashboard({ children, onLogout }) {
                             )}
 
                             <SimpleGrid cols={{ base: 1, sm: 2, md: 3, lg: 4 }} spacing="md">
-                                {secciones.map((sec) => (
-                                    <SeccionCard
-                                        key={sec.id}
-                                        seccion={sec}
-                                        onClick={abrirSeccion}
-                                    />
-                                ))}
+                                {secciones.map((sec) => {
+                                    const modsVisibles = (sec.modulos ?? []).filter((m) => (
+                                        !['pagos', 'simulador de pagos'].includes(
+                                            String(m?.nombre ?? '').trim().toLocaleLowerCase()
+                                        )
+                                    ));
+                                    const seccionConConteo = slugSeccion(sec.nombre) === 'ventas-caja' && puedeEntregasQr
+                                        ? {
+                                            ...sec,
+                                            modulos: [
+                                                ...modsVisibles,
+                                                { id: 'entregas-qr-virtual', nombre: 'Entregas QR' },
+                                            ],
+                                        }
+                                        : { ...sec, modulos: modsVisibles };
+                                    return (
+                                        <SeccionCard
+                                            key={sec.id}
+                                            seccion={seccionConConteo}
+                                            onClick={abrirSeccion}
+                                        />
+                                    );
+                                })}
                             </SimpleGrid>
                         </>
                     )}
@@ -321,11 +354,23 @@ export function Dashboard({ children, onLogout }) {
             );
         }
 
-        const modulosVisibles = (seccionActiva.modulos ?? []).filter((modulo) => (
+        const modulosBase = (seccionActiva.modulos ?? []).filter((modulo) => (
             !['pagos', 'simulador de pagos'].includes(
                 String(modulo?.nombre ?? '').trim().toLocaleLowerCase()
             )
         ));
+        const modulosVisibles = slugSeccion(seccionActiva.nombre) === 'ventas-caja' && puedeEntregasQr
+            ? [
+                ...modulosBase,
+                {
+                    id: 'entregas-qr-virtual',
+                    nombre: 'Entregas QR',
+                    descripcion: 'Validar códigos QR de tickets y entregar pedidos.',
+                    imagenUrl: imgEntregasQr,
+                    rutaDirecta: '/ventas-caja/entregas-qr',
+                },
+            ]
+            : modulosBase;
 
         return (
             <>
@@ -339,15 +384,15 @@ export function Dashboard({ children, onLogout }) {
                     <SimpleGrid cols={{ base: 1, sm: 2, md: 3, lg: 4 }} spacing="md">
                         {modulosVisibles.map((mod) => {
                             const Icono = iconoModulo(mod.nombre);
-                            const tieneRuta = !!rutaModulo(mod.nombre);
+                            const rutaDestino = mod.rutaDirecta || rutaModulo(mod.nombre, seccionActiva.nombre);
 
                             return (
                                 <ModuloCard
                                     key={mod.id}
                                     modulo={mod}
                                     icon={Icono}
-                                    onClick={() => abrirModulo(mod)}
-                                    disabled={!tieneRuta}
+                                    onClick={() => (mod.rutaDirecta ? navigate(mod.rutaDirecta) : abrirModulo(mod))}
+                                    disabled={!rutaDestino}
                                 />
                             );
                         })}

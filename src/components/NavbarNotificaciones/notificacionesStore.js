@@ -128,7 +128,7 @@ export async function refrescarNotificaciones({ silencioso = false } = {}) {
 
   try {
     const [resLista, resCount] = await Promise.all([
-      api.notificacion.obtenerTodas(),
+      api.notificacion.obtenerTodas({ pagina: 1, limite: 30 }),
       api.notificacion.contarNoLeidas().catch(() => null),
     ]);
 
@@ -138,7 +138,8 @@ export async function refrescarNotificaciones({ silencioso = false } = {}) {
 
     const lista = extraerListaNotificaciones(resLista)
       .map(normalizarNotificacion)
-      .filter(Boolean);
+      .filter(Boolean)
+      .slice(0, 50);
 
     const pendientes = lista.filter((n) => n.estado === 'PENDIENTE');
     const countApi = Number(resCount?.data?.count);
@@ -202,7 +203,7 @@ function conectarStreamYPolling() {
       }
 
       const existentes = state.notificaciones.filter((item) => item.id !== notif.id);
-      const actualizadas = [notif, ...existentes];
+      const actualizadas = [notif, ...existentes].slice(0, 50);
       const pendientes = actualizadas.filter((item) => item.estado === 'PENDIENTE').length;
 
       setState({

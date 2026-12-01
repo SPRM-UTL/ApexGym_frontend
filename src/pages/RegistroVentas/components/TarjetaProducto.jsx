@@ -8,6 +8,8 @@ export function TarjetaProducto({ producto, tipoItem, agregarProducto }) {
     const precioConDescuento = calcularPrecioUnitarioNeto({ ...producto, tipoItem });
     const stockActual = tipoItem === 'PRODUCTO' ? Number(producto.stockActual ?? 0) : null;
     const sinStock = stockActual !== null && stockActual <= 0;
+    const noDisponibleCompra = producto.disponibleCompra === false;
+    const noDisponible = sinStock || noDisponibleCompra;
 
     return (
         <Card
@@ -16,8 +18,8 @@ export function TarjetaProducto({ producto, tipoItem, agregarProducto }) {
             radius="md"
             withBorder
             className={classes.producto}
-            style={sinStock ? { opacity: 0.5, pointerEvents: 'none' } : undefined}
-            onClick={() => !sinStock && agregarProducto({ ...producto, tipoItem })}
+            style={noDisponible ? { opacity: 0.55, filter: 'grayscale(0.85)', pointerEvents: 'none' } : undefined}
+            onClick={() => !noDisponible && agregarProducto({ ...producto, tipoItem })}
         >
             <Card.Section className={!producto.imagen ? classes.productoImagenFallback : undefined}>
                 {producto.imagen && (
@@ -37,7 +39,11 @@ export function TarjetaProducto({ producto, tipoItem, agregarProducto }) {
                             {categoriaNombre}
                         </Badge>
                     )}
-                    {stockActual !== null && (
+                    {noDisponible ? (
+                        <Badge size="xs" variant="light" color="gray" radius="sm">
+                            {sinStock ? 'Agotado' : 'No disponible'}
+                        </Badge>
+                    ) : stockActual !== null && (
                         <Badge
                             size="xs"
                             variant="light"

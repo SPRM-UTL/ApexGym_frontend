@@ -23,8 +23,8 @@ export class NotificacionService {
     }
   }
 
-  obtenerTodas({ estado, tipo } = {}) {
-    const params = {};
+  obtenerTodas({ estado, tipo, pagina = 1, limite = 30 } = {}) {
+    const params = { pagina, limite };
     if (estado) params.estado = estado;
     if (tipo) params.tipo = tipo;
 

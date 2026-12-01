@@ -21,6 +21,7 @@ import {
     Title,
 } from '@mantine/core';
 import {
+    IconArrowRight,
     IconPlus, IconUpload,
     IconX,
     IconDeviceFloppy,
@@ -179,6 +180,7 @@ export function CrudCatalogo({
     serverPagination,
     createPersonalized = null,
     createButtonLabel = null,
+    createSubmitLabel = 'Guardar',
     updatePersonalized = null,
     onCreateSuccess,
     onFetchError,
@@ -599,9 +601,11 @@ export function CrudCatalogo({
                             loading={loading}
                             radius="md"
                             styles={{ label: { color: '#ffffff', fontWeight: 600 } }}
-                            leftSection={<IconDeviceFloppy size={16} />}
+                            leftSection={!editingId && createSubmitLabel !== 'Guardar'
+                                ? <IconArrowRight size={16} />
+                                : <IconDeviceFloppy size={16} />}
                         >
-                            {editingId ? 'Actualizar' : 'Guardar'}
+                            {editingId ? 'Actualizar' : createSubmitLabel}
                         </Button>
                     </Group>
                 </Drawer>
@@ -651,7 +655,7 @@ export function CrudCatalogo({
                         )}
                         <Group grow mt="sm">
                             <Button variant="default" onClick={() => setModalOpen(false)} disabled={loading}>Cancelar</Button>
-                            <Button onClick={save} loading={loading}>{editingId ? 'Actualizar' : 'Guardar'}</Button>
+                            <Button onClick={save} loading={loading}>{editingId ? 'Actualizar' : createSubmitLabel}</Button>
                         </Group>
                     </Stack>
                 </Modal>
