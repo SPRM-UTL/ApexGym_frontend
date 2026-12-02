@@ -829,6 +829,7 @@ export function Ventas() {
                 tableHeaderVariant="neutral"
                 validateForm={validateForm}
                 createPersonalized={abrirAgregar}
+                createSubmitLabel="Continuar"
                 onFetchError={notificarErrorHistorial}
                 pageSizeOptions={[10, 20, 50]}
                 serverPagination={paginacionHistorial}

@@ -180,5 +180,34 @@ export class VentaService {
         }
     }
 
-    
+    async validarEntregaQr(codigo) {
+        try {
+            const response = await httpClient.post(`${this.urlApi}/validar-entrega-qr`, { codigo });
+            return response.data;
+        } catch (error) {
+            throw new ResponseModel(
+                error.response?.data || null,
+                1,
+                error.response?.data?.message || 'Error al validar el código QR del ticket',
+                error.response?.status || 500
+            );
+        }
+    }
+
+    async confirmarEntrega(id, datosCobro = null) {
+        try {
+            const response = await httpClient.patch(
+                `${this.urlApi}/${id}/entregar`,
+                datosCobro ?? undefined
+            );
+            return response.data;
+        } catch (error) {
+            throw new ResponseModel(
+                error.response?.data || null,
+                1,
+                error.response?.data?.message || 'Error al confirmar la entrega del ticket',
+                error.response?.status || 500
+            );
+        }
+    }
 }
