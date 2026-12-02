@@ -115,6 +115,7 @@ export function ControlAcceso() {
     // Referencias
     const inputBusquedaRef = useRef(null);
     const html5QrCodeRef = useRef(null);
+    const procesandoQrRef = useRef(false);
 
     const enfocarBusqueda = useCallback(() => {
         setTimeout(() => {
@@ -182,9 +183,11 @@ export function ControlAcceso() {
     // Control de la cámara Web para escaneo QR
     useEffect(() => {
         if (!modalCamaraAbierto) {
+            procesandoQrRef.current = false;
             return;
         }
 
+        procesandoQrRef.current = false;
         let isMounted = true;
         const startScanner = async () => {
             try {
@@ -209,7 +212,8 @@ export function ControlAcceso() {
                         },
                     },
                     (decodedText) => {
-                        // QR detectado con éxito
+                        if (procesandoQrRef.current) return;
+                        procesandoQrRef.current = true;
                         cerrarModalCamara();
                         procesarEscaneoRapido(decodedText);
                     },
@@ -292,14 +296,71 @@ export function ControlAcceso() {
         setTemporizadorSemaforo(timer);
     };
 
-    // Procesar código inmediato (Pistola Láser USB, Escáner QR o Enter en campo)
+    // Procesar código inmediato (Pistola Láser USB, Escáner QR, ID o búsqueda por nombre)
     const procesarEscaneoRapido = async (codigoOTexto) => {
         const valor = (codigoOTexto || busqueda).trim();
         if (!valor) return;
 
+        const esCodigoOId =
+            valor.startsWith('APEXGYM|') ||
+            /^APX-/i.test(valor) ||
+            /^#?\d+$/.test(valor);
+
+        if (!esCodigoOId) {
+            if (resultadosBusqueda.length === 1 && mostrarResultados) {
+                await seleccionarSocio(resultadosBusqueda[0]);
+                return;
+            }
+
+            try {
+                setBuscando(true);
+                const resBusqueda = await api.asistencia.buscarClientes(valor);
+                const coincidencias =
+                    resBusqueda.responseFlag === 0 && Array.isArray(resBusqueda.data)
+                        ? resBusqueda.data
+                        : [];
+
+                if (coincidencias.length === 1) {
+                    setBuscando(false);
+                    await seleccionarSocio(coincidencias[0]);
+                    return;
+                }
+
+                if (coincidencias.length > 1) {
+                    setResultadosBusqueda(coincidencias);
+                    setMostrarResultados(true);
+                    notifications.show({
+                        title: 'Varios socios encontrados',
+                        message: 'Selecciona al socio de la lista para registrar su acceso.',
+                        color: 'blue',
+                    });
+                    return;
+                }
+
+                mostrarSemaforo({
+                    acceso: false,
+                    codigo: 'NO_ENCONTRADO',
+                    mensaje: `No se encontró ningún socio con "${valor}"`,
+                    cliente: null,
+                    membresia: null,
+                });
+            } catch (err) {
+                console.error('Error buscando socio:', err);
+                mostrarSemaforo({
+                    acceso: false,
+                    codigo: 'ERROR',
+                    mensaje: err.message || 'Error al buscar socio por nombre',
+                    cliente: null,
+                    membresia: null,
+                });
+            } finally {
+                setBuscando(false);
+            }
+            return;
+        }
+
         setBusqueda('');
         setMostrarResultados(false);
-        setSocioSeleccionado(null);
 
         try {
             setBuscando(true);
@@ -405,8 +466,12 @@ export function ControlAcceso() {
             }
         } catch (err) {
             console.error('Error registrando acceso de socio:', err);
-            const dataError = err.response?.data?.data;
-            const mensajeError = err.response?.data?.message || err.message || 'Acceso denegado: membresía no vigente o vencida';
+            const dataError = err.data?.data ?? err.response?.data?.data;
+            const mensajeError =
+                err.data?.message ||
+                err.response?.data?.message ||
+                err.message ||
+                'Acceso denegado: membresía no vigente o vencida';
 
             // Cuando el acceso es denegado, enriquecer el cliente con fotoUrl si viene en el error
             const clienteError = dataError?.cliente || null;
