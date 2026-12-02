@@ -123,11 +123,11 @@ export function ModalCobroVenta({
                 )}
                 <Select
                     label={<span><IconUser size={17} /> Cliente</span>}
-                    placeholder="Buscar cliente por nombre, apellidos o ID"
+                    placeholder="Buscar cliente por nombre, apellidos, correo o ID"
                     searchable
                     searchValue={busquedaCliente}
                     onSearchChange={onBusquedaClienteChange}
-                    nothingFoundMessage={errorClientes || (busquedaCliente.length >= 2 ? 'No se encontraron clientes' : 'Escribe al menos 2 caracteres o un ID')}
+                    nothingFoundMessage={errorClientes || (busquedaCliente.length >= 2 ? 'No se encontraron clientes' : 'Escribe al menos 2 caracteres, correo o ID')}
                     rightSection={cargandoClientes ? <Loader size="xs" /> : undefined}
                     value={clienteId}
                     onChange={onClienteChange}
@@ -167,15 +167,21 @@ export function ModalCobroVenta({
                     }}
                     comboboxProps={{ zIndex: 1400 }}
                     data={opcionesClientes.map((cliente) => {
-                        const nombre = [cliente.nombre, cliente.apellidoPaterno, cliente.apellidoMaterno]
+                        const nombreCompleto = [
+                            cliente.nombre,
+                            cliente.apellidoPaterno,
+                            cliente.apellidoMaterno,
+                        ]
                             .filter(Boolean)
                             .join(' ');
+
                         return {
                             value: String(cliente.id),
-                            label: nombre,
+                            label: nombreCompleto,
                         };
                     })}
                 />
+
                 {busquedaCliente.trim() && (
                     <Group justify="space-between" align="center">
                         <Text size="xs" c="dimmed">
