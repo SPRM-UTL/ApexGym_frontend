@@ -46,6 +46,7 @@ import { SucursalProvider } from './context/SucursalContext.jsx';
 import { OfflineProvider } from './context/OfflineContext.jsx';
 import { SeccionesProvider, useSecciones } from './context/SeccionesContext.jsx';
 import { ControlAcceso } from './pages/Asistencias/ControlAcceso.jsx';
+import { EntregasQr } from './pages/EntregasQr/EntregasQr.jsx';
 import { PaginaError } from './pages/Error/PaginaError.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary.jsx';
 import { PWABadge } from './PWABadge.jsx';
@@ -98,6 +99,34 @@ function RutaModuloProtegida({
   }
 
   if (!tieneAccesoModulo(secciones, seccionSlug, moduloSlug)) {
+    return <PaginaError codigo={403} estaLogeadoEn={estaLogeadoEn} />;
+  }
+
+  return <Dashboard onLogout={onLogout}>{children}</Dashboard>;
+}
+
+function RutaEntregasQrProtegida({
+  estaLogeadoEn,
+  onLoginAceptado,
+  onLogout,
+  children,
+}) {
+  const { secciones, cargandoSecciones } = useSecciones();
+
+  if (!estaLogeadoEn) {
+    return <Login onLoginAceptado={onLoginAceptado} />;
+  }
+
+  if (cargandoSecciones) {
+    return <PantallaCarga />;
+  }
+
+  const permitido =
+    tieneAccesoModulo(secciones, 'ventas-caja', 'ventas')
+    || tieneAccesoModulo(secciones, 'ventas-caja', 'registro-ventas')
+    || tieneAccesoModulo(secciones, 'gestion-clientes', 'accesos-visitas');
+
+  if (!permitido) {
     return <PaginaError codigo={403} estaLogeadoEn={estaLogeadoEn} />;
   }
 
@@ -198,6 +227,20 @@ function RutasApp({ estaLogeadoEn, accionLogin, accionLogout, onSessionExpired }
           }
         />
       ))}
+
+      {/* Ruta dedicada para validación de entregas por QR */}
+      <Route
+        path="/ventas-caja/entregas-qr"
+        element={
+          <RutaEntregasQrProtegida
+            estaLogeadoEn={estaLogeadoEn}
+            onLoginAceptado={accionLogin}
+            onLogout={accionLogout}
+          >
+            <EntregasQr />
+          </RutaEntregasQrProtegida>
+        }
+      />
 
       {/* Rutas directas para el flujo de ventas */}
       <Route

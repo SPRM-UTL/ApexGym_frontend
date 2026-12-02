@@ -71,6 +71,8 @@ export function PanelNotificaciones({ compact = false, fullHeight = false }) {
     registrandoPush,
   } = useNotificaciones();
 
+  const [limiteVisible, setLimiteVisible] = useState(15);
+
   const actividadCount = useMemo(
     () => notificaciones.filter((n) => n.tipo === 'ACTIVIDAD_EMPLEADO').length,
     [notificaciones]
@@ -86,6 +88,11 @@ export function PanelNotificaciones({ compact = false, fullHeight = false }) {
     return notificaciones;
   }, [notificaciones, filtro]);
 
+  const notificacionesVisibles = useMemo(
+    () => notificacionesFiltradas.slice(0, limiteVisible),
+    [notificacionesFiltradas, limiteVisible]
+  );
+
   return (
     <div className={fullHeight ? classes.panelFullHeight : (compact ? classes.panelCompact : classes.panel)}>
       {/* Barra de filtros tipo pestañas pill */}
@@ -94,7 +101,10 @@ export function PanelNotificaciones({ compact = false, fullHeight = false }) {
         radius="xl"
         fullWidth
         value={filtro}
-        onChange={cambiarFiltroNotificaciones}
+        onChange={(val) => {
+          setLimiteVisible(15);
+          cambiarFiltroNotificaciones(val);
+        }}
         classNames={{
           root: classes.filterTrack,
           indicator: classes.filterIndicator,
@@ -189,7 +199,7 @@ export function PanelNotificaciones({ compact = false, fullHeight = false }) {
           </div>
         ) : (
           <div className={classes.listContainer}>
-            {notificacionesFiltradas.map((notif) => {
+            {notificacionesVisibles.map((notif) => {
               const pendiente = notif.estado === 'PENDIENTE';
               const esActividad = notif.tipo === 'ACTIVIDAD_EMPLEADO';
               const esAlerta = notif.estado === 'IGNORADA' || /error|alerta|advertencia|fall|venc/i.test(`${notif.titulo || ''} ${notif.mensaje || ''}`);
@@ -296,6 +306,18 @@ export function PanelNotificaciones({ compact = false, fullHeight = false }) {
                 </div>
               );
             })}
+            {notificacionesFiltradas.length > limiteVisible && (
+              <Button
+                variant="subtle"
+                size="xs"
+                color="apex"
+                fullWidth
+                mt={4}
+                onClick={() => setLimiteVisible((prev) => prev + 15)}
+              >
+                Ver más ({notificacionesFiltradas.length - limiteVisible} restantes)
+              </Button>
+            )}
           </div>
         )}
       </div>

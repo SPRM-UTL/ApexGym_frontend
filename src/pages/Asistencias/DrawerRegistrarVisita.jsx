@@ -215,7 +215,9 @@ export function DrawerRegistrarVisita({ opened, onClose, onVisitaRegistrada }) {
                             </Badge>
                         </Group>
                         <Text size="xs" c="dimmed" mt="xs">
-                            💡 El cobro se registrará automáticamente como entrada en la caja abierta de recepción.
+                            {metodoPago === 'EFECTIVO'
+                                ? '💡 El cobro en efectivo se registrará automáticamente como entrada en el cajón de la caja abierta.'
+                                : `💡 El cobro con ${metodoPago === 'TARJETA' ? 'tarjeta' : 'transferencia'} se contabilizará en el turno y corte de caja sin sumar al efectivo físico.`}
                         </Text>
                     </Paper>
 

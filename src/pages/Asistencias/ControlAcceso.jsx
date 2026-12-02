@@ -46,6 +46,7 @@ import {
     IconVolumeOff
 } from '@tabler/icons-react';
 import { Html5Qrcode } from 'html5-qrcode';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../../scripts/services/api.js';
 import { cambioNombreWeb } from '../../scripts/globales.js';
 import { resolverUrlImagen } from '../../scripts/constantes.js';
@@ -90,6 +91,7 @@ function reproducirSonidoAcceso(autorizado) {
 
 export function ControlAcceso() {
     cambioNombreWeb('Control de Accesos y Visitas');
+    const navigate = useNavigate();
 
     // Navegación de pestañas y modales
     const [tabActiva, setTabActiva] = useState('recepcion');
@@ -247,7 +249,7 @@ export function ControlAcceso() {
     useEffect(() => {
         const query = busqueda.trim();
         // Si parece un payload QR de ráfaga o ID exacto (#00001), no buscar en vivo por letras
-        if (query.startsWith('APEXGYM|') || query.startsWith('APX-')) {
+        if (query.startsWith('APEXGYM|') || query.startsWith('APEXGYM-TICKET|') || query.startsWith('APX-')) {
             setResultadosBusqueda([]);
             setMostrarResultados(false);
             return;
@@ -364,6 +366,17 @@ export function ControlAcceso() {
 
         try {
             setBuscando(true);
+            if (valor.toUpperCase().startsWith('APEXGYM-TICKET|')) {
+                mostrarSemaforo({
+                    acceso: false,
+                    codigo: 'QR_TICKET_COMPRA',
+                    mensaje: 'Este código corresponde a un ticket de compra/entrega. Para cobrarlo o entregarlo usa el módulo Entregas QR.',
+                    cliente: null,
+                    membresia: null
+                });
+                return;
+            }
+
             const res = await api.asistencia.escanearAcceso(valor, observacionesIngreso);
 
             if (res.responseFlag === 0 && res.data) {
@@ -531,6 +544,16 @@ export function ControlAcceso() {
                             variant="default"
                             size="sm"
                             radius="md"
+                            leftSection={<IconQrcode size={17} />}
+                            onClick={() => navigate('/ventas-caja/entregas-qr')}
+                        >
+                            Entregas QR
+                        </Button>
+
+                        <Button
+                            variant="default"
+                            size="sm"
+                            radius="md"
                             leftSection={<IconCamera size={17} />}
                             onClick={() => setModalCamaraAbierto(true)}
                         >
@@ -572,7 +595,7 @@ export function ControlAcceso() {
                                         Terminal de Entrada y Lector de Códigos
                                     </Text>
                                     <Text size="xs" c="dimmed">
-                                        Escanea con la pistola lectora de código QR / barras o busca por nombre, teléfono o ID de socio (#00042).
+                                        Escanea con la pistola lectora de código QR / barras o busca por nombre, correo o teléfono del socio.
                                     </Text>
                                 </div>
 
@@ -679,8 +702,8 @@ export function ControlAcceso() {
                                                                 {nombreCompleto}
                                                             </Text>
                                                             <Group gap="xs">
-                                                                <Badge size="xs" variant="light" color="gray">
-                                                                    {formatoIdentificador(c.id)}
+                                                                <Badge size="xs" variant="light" color="gray" leftSection={<IconMail size={11} />}>
+                                                                    {c.correo || 'Sin correo'}
                                                                 </Badge>
                                                                 {c.telefono && (
                                                                     <Text size="xs" c="dimmed">
