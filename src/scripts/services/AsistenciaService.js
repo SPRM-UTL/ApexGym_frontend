@@ -13,6 +13,20 @@ export class AsistenciaService extends CatalogoService {
         );
     }
 
+    validarQr(qr, registrar = false, observaciones = null) {
+        return this.ejecutar(
+            () => httpClient.post(`${this.urlApi}/validar-qr`, { qr, registrar, observaciones }),
+            'Error al validar código QR'
+        );
+    }
+
+    escanearAcceso(codigo, observaciones = null) {
+        return this.ejecutar(
+            () => httpClient.post(`${this.urlApi}/escanear-acceso`, { codigo, observaciones }),
+            'Error al registrar acceso por código'
+        );
+    }
+
     validarYRegistrar(clienteId, observaciones = null) {
         return this.ejecutar(
             () => httpClient.post(`${this.urlApi}/validar-y-registrar`, { clienteId, observaciones }),
@@ -31,6 +45,13 @@ export class AsistenciaService extends CatalogoService {
         return this.ejecutar(
             () => httpClient.get(`${this.urlApi}/cliente/${clienteId}`, { params: { pagina, limite } }),
             'Error al obtener historial del cliente'
+        );
+    }
+
+    obtenerMiQr() {
+        return this.ejecutar(
+            () => httpClient.get(`${this.urlApi}/mi-qr`),
+            'Error al obtener mi pase QR'
         );
     }
 }

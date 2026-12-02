@@ -94,16 +94,30 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
           })
         : new Date().toLocaleString('es-MX');
 
-    const montoInicial = Number(corte?.aperturaCaja?.montoInicial ?? 0);
-    const totalEntradas = Number(corte?.totalEntradas ?? 0);
-    const totalSalidas = Number(corte?.totalSalidas ?? 0);
-    const totalVentasEfectivo = Number(corte?.totalVentasEfectivo ?? 0);
-    const efectivoEsperado = montoInicial + totalEntradas - totalSalidas + totalVentasEfectivo;
     const efectivoContado = Number(corte?.efectivoContado ?? 0);
+    const montoInicial = Number(corte?.aperturaCaja?.montoInicial ?? 0);
+    const totalesFinancieros = opciones?.totales || corte?.totales || null;
+    const totalEntradasEfectivo = Number(
+        corte?.totalEntradasEfectivo
+        ?? totalesFinancieros?.totalVentasEfectivo
+        ?? corte?.totalVentasEfectivo
+        ?? 0
+    );
+    const totalSalidasEfectivo = Number(corte?.totalSalidasEfectivo ?? 0);
+    const efectivoEsperado = corte?.efectivoEsperado !== null && corte?.efectivoEsperado !== undefined
+        ? Number(corte.efectivoEsperado)
+        : corte?.diferencia !== null && corte?.diferencia !== undefined
+            ? efectivoContado - Number(corte.diferencia)
+            : montoInicial + totalEntradasEfectivo - totalSalidasEfectivo;
+    if (!Number.isFinite(efectivoEsperado)) {
+        throw new Error('El corte no contiene un efectivo esperado ni una diferencia guardada para reconstruirlo.');
+    }
     const diferenciaNum = Number(corte?.diferencia ?? (efectivoContado - efectivoEsperado));
 
-    const difColor = diferenciaNum >= 0 ? '#2b8a3e' : '#c92a2a';
-    const difTexto = diferenciaNum >= 0 ? `+$${diferenciaNum.toFixed(2)} (Sobrante)` : `-$${Math.abs(diferenciaNum).toFixed(2)} (Faltante)`;
+    const difColor = Math.abs(diferenciaNum) < 0.01 ? '#2b8a3e' : (diferenciaNum > 0 ? '#2b8a3e' : '#c92a2a');
+    const difTexto = Math.abs(diferenciaNum) < 0.01
+        ? '$0.00 (Cuadrada)'
+        : (diferenciaNum > 0 ? `+$${diferenciaNum.toFixed(2)} (Sobrante)` : `-$${Math.abs(diferenciaNum).toFixed(2)} (Faltante)`);
 
     const cajaNombre = corte?.aperturaCaja?.caja?.nombre ?? corte?.caja ?? 'Caja Principal';
     const empleadoNombre = corte?.empleado
@@ -111,18 +125,48 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
         : corte?.empleadoNombre ?? 'Empleado';
 
     const aperturaId = corte?.aperturaCajaId ?? corte?.aperturaCaja?.id ?? '—';
-    const estadoTexto = corte?.estado === 'VALIDADO' ? 'VALIDADO / AUDITADO' : 'PENDIENTE DE VALIDACIÓN';
+    const estadoTexto = corte?.estado === 'VALIDADO' ? 'VALIDADO' : 'PENDIENTE DE VALIDACIÓN';
     const estadoColor = corte?.estado === 'VALIDADO' ? '#2b8a3e' : '#e67700';
 
     const desgloseItems = desglose && typeof desglose === 'object' ? Object.entries(desglose) : [];
-    const totalesFinancieros = opciones?.totales || corte?.totales || null;
-    const metodosPago = totalesFinancieros?.ventasPorMetodoPago || [];
+    const metodosPagoBase = totalesFinancieros?.ventasPorMetodoPago || corte?.ventasPorMetodoPago || [];
+    const totalVentasEfectivo = Number(totalesFinancieros?.totalVentasEfectivo ?? corte?.totalVentasEfectivo ?? 0);
+    const totalVentasTarjeta = Number(totalesFinancieros?.totalVentasTarjeta ?? corte?.totalVentasTarjeta ?? 0);
+    const totalVentasTransferencia = Number(totalesFinancieros?.totalVentasTransferencia ?? corte?.totalVentasTransferencia ?? 0);
+    const totalVentasMercadoPago = Number(totalesFinancieros?.totalVentasMercadoPago ?? corte?.totalVentasMercadoPago ?? 0);
+    const totalVisitas = Number(totalesFinancieros?.totalVisitas ?? corte?.totalVisitas ?? 0);
+    const cantidadVisitas = Number(totalesFinancieros?.cantidadVisitas ?? corte?.cantidadVisitas ?? 0);
 
-    const totalMovs = (movimientos ?? []).length;
-    const sumEntradas = (movimientos ?? []).filter(m => m.tipo === 'ENTRADA').reduce((acc, m) => acc + Number(m.monto || 0), 0);
-    const sumSalidas = (movimientos ?? []).filter(m => m.tipo === 'SALIDA').reduce((acc, m) => acc + Number(m.monto || 0), 0);
+    const canalesCobro = [...metodosPagoBase.map((m) => ({
+        nombre: m.nombre || 'Método de pago',
+        ops: Number(m.transacciones ?? m.cantidad ?? 0),
+        total: Number(m.total ?? m.monto ?? 0),
+    }))];
+    if (canalesCobro.length === 0) {
+        if (totalVentasEfectivo > 0) canalesCobro.push({ nombre: 'Efectivo', ops: 0, total: totalVentasEfectivo });
+        if (totalVentasTarjeta > 0) canalesCobro.push({ nombre: 'Tarjeta', ops: 0, total: totalVentasTarjeta });
+        if (totalVentasTransferencia > 0) canalesCobro.push({ nombre: 'Transferencia', ops: 0, total: totalVentasTransferencia });
+        if (totalVentasMercadoPago > 0) canalesCobro.push({ nombre: 'Mercado Pago', ops: 0, total: totalVentasMercadoPago });
+    }
+    if (totalVisitas > 0 || cantidadVisitas > 0) {
+        canalesCobro.push({
+            nombre: 'Visitas registradas',
+            ops: cantidadVisitas,
+            total: totalVisitas,
+        });
+    }
+    const totalCanalesOps = canalesCobro.reduce((acc, c) => acc + Number(c.ops || 0), 0);
+    const totalCanalesMonto = canalesCobro.reduce((acc, c) => acc + Number(c.total || 0), 0);
 
-    const filasMovimientos = (movimientos ?? [])
+    const movimientosLimpios = (movimientos ?? []).filter((m) => {
+        const estadoVenta = String(m?.venta?.estado ?? '').trim().toLowerCase();
+        return !['cancelada', 'cancelado'].includes(estadoVenta);
+    });
+    const totalMovs = movimientosLimpios.length;
+    const sumEntradas = movimientosLimpios.filter(m => m.tipo === 'ENTRADA').reduce((acc, m) => acc + Number(m.monto || 0), 0);
+    const sumSalidas = movimientosLimpios.filter(m => m.tipo === 'SALIDA').reduce((acc, m) => acc + Number(m.monto || 0), 0);
+
+    const filasMovimientos = movimientosLimpios
         .map(
             (m, i) => `
         <tr style="background-color: ${i % 2 === 0 ? '#ffffff' : '#fcfcfd'};">
@@ -133,7 +177,7 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
                 </span>
             </td>
             <td style="padding: 7px 10px; border-bottom: 1px solid #e9ecef; word-break: break-word;">
-                <div style="font-weight: 600; color: #212529;">${m.concepto ?? '—'}</div>
+                <div style="font-weight: 600; color: #212529;">${m.concepto ?? '—'}${m.devolucionId != null ? ` · Devolución #${m.devolucionId}` : ''}</div>
                 ${m.observaciones ? `<div style="font-size: 11px; color: #868e96; margin-top: 2px;">${m.observaciones}</div>` : ''}
             </td>
             <td style="padding: 7px 10px; border-bottom: 1px solid #e9ecef; text-align: right; font-weight: 700; color: ${m.tipo === 'ENTRADA' ? '#2b8a3e' : '#c92a2a'};">
@@ -256,7 +300,7 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
         .section-title { font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1B1F3A; margin: 16px 0 8px 0; border-bottom: 1px solid #dee2e6; padding-bottom: 4px; display: flex; justify-content: space-between; align-items: center; letter-spacing: 0.5px; position: relative; z-index: 1; }
         
         /* ── Resumen Financiero en UNA SOLA FILA compacta ── */
-        .resumen-fila { display: grid; grid-template-columns: repeat(${totalVentasEfectivo > 0 ? 7 : 6}, 1fr); gap: 6px; margin-bottom: 14px; position: relative; z-index: 1; }
+        .resumen-fila { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 14px; position: relative; z-index: 1; }
         .kpi-compact { background: #fff; border: 1px solid #dee2e6; border-radius: 6px; padding: 7px 6px; text-align: center; }
         .kpi-compact.highlight { background: #fff9f5; border-color: #FF6A00; }
         .kpi-compact.diff { background: ${diferenciaNum >= 0 ? '#f4fbf5' : '#fff5f5'}; border-color: ${difColor}; }
@@ -329,7 +373,7 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
             ${datosFiscalesLinea ? `<p style="margin: 2px 0 0 0; font-size: 10px; color: #495057;">${datosFiscalesLinea}</p>` : ''}
             ${direccionCompleta ? `<p style="margin: 1px 0 0 0; font-size: 10px; color: #868e96;">${direccionCompleta}</p>` : ''}
             <p style="margin: 4px 0 0 0; font-size: 11px; font-weight: 600; color: #6c757d; text-transform: uppercase; letter-spacing: 0.5px;">
-                Control Financiero Operativo · Reporte Oficial de Arqueo y Corte de Turno
+                Reporte Oficial de Arqueo y Corte de Caja
             </p>
         </div>
         <div class="header-badges">
@@ -369,10 +413,10 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
         </div>
     </div>
 
-    <!-- ── 1 SOLA FILA COMPACTA DE RESUMEN FINANCIERO ── -->
+    <!-- ── 1 SOLA FILA COMPACTA DE ARQUEO DE EFECTIVO ── -->
     <div class="section-title">
-        <span>Resumen Financiero del Turno</span>
-        <span style="font-size: 9px; font-weight: 600; color: #868e96;">Cálculo Oficial Automatizado</span>
+        <span>Arqueo de Efectivo en Caja</span>
+        <span style="font-size: 9px; font-weight: 600; color: #868e96;">Cuadre de caja física</span>
     </div>
 
     <div class="resumen-fila">
@@ -381,23 +425,15 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
             <span class="kpi-compact-value">$${montoInicial.toFixed(2)}</span>
         </div>
         <div class="kpi-compact">
-            <span class="kpi-compact-label">Entradas (+)</span>
-            <span class="kpi-compact-value" style="color: #2b8a3e;">+$${totalEntradas.toFixed(2)}</span>
+            <span class="kpi-compact-label">Entradas Ef. (+)</span>
+            <span class="kpi-compact-value" style="color: #2b8a3e;">+$${totalEntradasEfectivo.toFixed(2)}</span>
         </div>
         <div class="kpi-compact">
-            <span class="kpi-compact-label">Salidas (-)</span>
-            <span class="kpi-compact-value" style="color: #c92a2a;">-$${totalSalidas.toFixed(2)}</span>
+            <span class="kpi-compact-label">Salidas Ef. (-)</span>
+            <span class="kpi-compact-value" style="color: #c92a2a;">-$${totalSalidasEfectivo.toFixed(2)}</span>
         </div>
-        ${
-            totalVentasEfectivo > 0
-                ? `<div class="kpi-compact">
-            <span class="kpi-compact-label">Ventas Ef. (+)</span>
-            <span class="kpi-compact-value" style="color: #2b8a3e;">+$${totalVentasEfectivo.toFixed(2)}</span>
-        </div>`
-                : ''
-        }
         <div class="kpi-compact">
-            <span class="kpi-compact-label">Ef. Teórico</span>
+            <span class="kpi-compact-label">Ef. Esperado</span>
             <span class="kpi-compact-value">$${efectivoEsperado.toFixed(2)}</span>
         </div>
         <div class="kpi-compact highlight">
@@ -461,28 +497,28 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
     }
 
     ${
-        metodosPago.length > 0
+        canalesCobro.length > 0
             ? `
         <div class="section-title">
-            <span>Desglose de Cobros y Canales de Pago del Turno</span>
-            <span style="font-size: 9px; font-weight: 600; color: #868e96;">Total Turno: $${Number(totalesFinancieros.totalVentas || 0).toFixed(2)} (${totalesFinancieros.transaccionesVentas || 0} operaciones)</span>
+            <span>Ventas y Cobros por Método de Pago</span>
+            <span style="font-size: 9px; font-weight: 600; color: #868e96;">Total cobrado: $${totalCanalesMonto.toFixed(2)} (${totalCanalesOps} operaciones)</span>
         </div>
         <table>
             <thead>
                 <tr>
-                    <th style="text-align: left;">Método / Canal de Cobro</th>
+                    <th style="text-align: left;">Método de Pago / Concepto</th>
                     <th style="text-align: center; width: 140px;">Operaciones</th>
                     <th style="text-align: right; width: 160px;">Total Cobrado</th>
                 </tr>
             </thead>
             <tbody>
-                ${metodosPago
+                ${canalesCobro
                     .map(
-                        (m) => `
+                        (c) => `
                     <tr>
-                        <td style="padding: 6px 10px; border-bottom: 1px solid #e9ecef; font-weight: 600; color: #212529;">${m.nombre}</td>
-                        <td style="padding: 6px 10px; border-bottom: 1px solid #e9ecef; text-align: center; color: #495057;">${m.transacciones} ops</td>
-                        <td style="padding: 6px 10px; border-bottom: 1px solid #e9ecef; text-align: right; font-weight: 700; color: #1B1F3A;">$${Number(m.total || 0).toFixed(2)}</td>
+                        <td style="padding: 6px 10px; border-bottom: 1px solid #e9ecef; font-weight: 600; color: #212529;">${c.nombre}</td>
+                        <td style="padding: 6px 10px; border-bottom: 1px solid #e9ecef; text-align: center; color: #495057;">${c.ops} ops</td>
+                        <td style="padding: 6px 10px; border-bottom: 1px solid #e9ecef; text-align: right; font-weight: 700; color: #1B1F3A;">$${c.total.toFixed(2)}</td>
                     </tr>
                 `
                     )
@@ -490,9 +526,9 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
             </tbody>
             <tfoot>
                 <tr>
-                    <td style="text-align: right; font-weight: 800;">TOTAL GLOBAL FACTURADO:</td>
-                    <td style="text-align: center; font-weight: 800;">${totalesFinancieros.transaccionesVentas || 0} ops</td>
-                    <td style="text-align: right; font-weight: 800; color: #FF6A00; font-size: 11px;">$${Number(totalesFinancieros.totalVentas || 0).toFixed(2)}</td>
+                    <td style="text-align: right; font-weight: 800;">TOTAL COBRADO:</td>
+                    <td style="text-align: center; font-weight: 800;">${totalCanalesOps} ops</td>
+                    <td style="text-align: right; font-weight: 800; color: #FF6A00; font-size: 11px;">$${totalCanalesMonto.toFixed(2)}</td>
                 </tr>
             </tfoot>
         </table>
@@ -500,9 +536,9 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
             : ''
     }
 
-    <!-- ── Tabla de Movimientos del Turno ── -->
+    <!-- ── Tabla de Movimientos Registrados ── -->
     <div class="section-title">
-        <span>Movimientos Operativos Registrados en el Turno (${totalMovs})</span>
+        <span>Movimientos Registrados (${totalMovs})</span>
         <span style="font-size: 9px; font-weight: 600; color: #868e96;">Entradas: +$${sumEntradas.toFixed(2)} · Salidas: -$${sumSalidas.toFixed(2)}</span>
     </div>
 
@@ -519,13 +555,13 @@ export function generarPdfCorte(corte, movimientos = [], desglose = null, config
         <tbody>
             ${
                 filasMovimientos ||
-                '<tr><td colspan="5" style="text-align: center; padding: 14px; color: #868e96; font-style: italic;">No se registraron movimientos manuales de caja en este turno.</td></tr>'
+                '<tr><td colspan="5" style="text-align: center; padding: 14px; color: #868e96; font-style: italic;">No se registraron movimientos de caja en esta apertura.</td></tr>'
             }
         </tbody>
         ${totalMovs > 0 ? `
         <tfoot>
             <tr>
-                <td colspan="3" style="text-align: right;">TOTALES DEL TURNO:</td>
+                <td colspan="3" style="text-align: right;">TOTAL DE MOVIMIENTOS:</td>
                 <td style="text-align: right; font-size: 11px;">
                     <span style="color: #2b8a3e;">+$${sumEntradas.toFixed(2)}</span> / 
                     <span style="color: #c92a2a;">-$${sumSalidas.toFixed(2)}</span>

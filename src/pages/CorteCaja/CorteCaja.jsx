@@ -5,9 +5,8 @@
  *
  * Módulo rediseñado con Drawer moderno de creación y detalle según especificación visual.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    Accordion,
     ActionIcon,
     Alert,
     Badge,
@@ -16,11 +15,10 @@ import {
     Drawer,
     Group,
     Menu,
-    Modal,
     NativeSelect,
     NumberInput,
     Paper,
-    Progress,
+    SegmentedControl,
     SimpleGrid,
     Stack,
     Table,
@@ -39,28 +37,69 @@ import {
     IconCalendar,
     IconCash,
     IconCheck,
-    IconCoins,
     IconCopy,
-    IconCreditCard,
-    IconDeviceMobile,
     IconEye,
     IconFileCheck,
     IconFileDownload,
     IconFileText,
-    IconReceiptOff,
     IconReportAnalytics,
     IconScale,
     IconShieldCheck,
     IconUser,
-    IconWallet,
 } from '@tabler/icons-react';
 import { notifications } from '@mantine/notifications';
 import { api } from '../../scripts/services/api.js';
 import { CrudCatalogo } from '../../components/CrudCatalogo/CrudCatalogo.jsx';
 import { generarPdfCorte } from '../../scripts/generarPdfCorte.js';
-import { DENOMINACIONES, desglosarMonto } from '../../scripts/cajaUtils.js';
-import { SectionCard } from '../../components/SectionCard/SectionCard.jsx';
+import { desglosarMonto } from '../../scripts/cajaUtils.js';
+import { EncabezadoTabla } from '../../components/TablaRegistros/TablaRegistros.jsx';
 import classes from './CorteCaja.module.css';
+
+function SectionCard({ icon, title, rightAmount, rightAmountColor, children }) {
+    const IconComp = icon?.type ?? null;
+    return (
+        <Stack gap="sm">
+            <EncabezadoTabla
+                title={title}
+                icon={IconComp}
+                rightContent={rightAmount ? (
+                    <Badge
+                        variant="light"
+                        size="lg"
+                        radius="sm"
+                        style={rightAmountColor ? { color: rightAmountColor } : undefined}
+                    >
+                        {rightAmount}
+                    </Badge>
+                ) : undefined}
+            />
+            {children}
+        </Stack>
+    );
+}
+
+const ETIQUETAS_METODO_PAGO = {
+    EFECTIVO: 'Efectivo',
+    MERCADO_PAGO: 'Mercado Pago',
+    TARJETA: 'Tarjeta',
+    TERMINAL_MANUAL: 'Tarjeta',
+    TRANSFERENCIA: 'Transferencia',
+};
+
+function obtenerEtiquetaMetodoPagoMovimiento(movimiento) {
+    const metodoPago = movimiento?.venta?.metodoPago ?? movimiento?.devolucion?.metodoPago;
+    const codigo = String(
+        metodoPago?.codigo ??
+            movimiento?.visita?.metodoPago ??
+            movimiento?.transaccionPago?.proveedor ??
+            ''
+    )
+        .trim()
+        .toUpperCase();
+    return ETIQUETAS_METODO_PAGO[codigo]
+        ?? metodoPago?.nombre
+        ?? (movimiento?.afectaEfectivo ? 'Efectivo' : 'Sin método');
+}
 
 /* ─── Campos (para validación y payload) ────────────────────────────────────── */
 const CAMPOS = [
@@ -69,9 +108,8 @@ const CAMPOS = [
         label: 'Apertura de Caja',
         required: true,
         loadOptions: async () => {
-            const r = await api.aperturaCaja.obtenerTodos();
+            const r = await api.aperturaCaja.obtenerAbiertas();
             return (r.data ?? [])
-                .filter((a) => a.estado === 'ABIERTA')
                 .map((a) => ({
                     value: String(a.id),
                     label: `${a.caja?.nombre ?? 'Caja'} — Fondo: $${Number(a.montoInicial).toFixed(2)}`,
@@ -103,6 +141,7 @@ const COLUMNAS = [
     { key: 'fondoInicial',    label: 'Fondo Inicial',     sortable: true, filterable: true },
     { key: 'entradas',        label: 'Entradas',          sortable: true, filterable: true },
     { key: 'salidas',         label: 'Salidas',           sortable: true, filterable: true },
+    { key: 'ventas',          label: 'Ventas',            sortable: true, filterable: true },
     { key: 'efectivoContado', label: 'Efectivo Contado',  sortable: true, filterable: true },
     { key: 'diferencia',      label: 'Diferencia',        sortable: true, filterable: true },
     { key: 'estado',          label: 'Estado Auditoría',  sortable: true, filterable: true },
@@ -111,32 +150,106 @@ const COLUMNAS = [
 const INICIAL = {
     aperturaCajaId: '',
     empleadoId: '',
-    efectivoContado: 0,
+    efectivoContado: '',
     observaciones: '',
 };
 
-/* ─── Modal Auxiliar: Detalle de Ventas y Movimientos del Turno ────────────── */
+/* ─── Modal Auxiliar: Detalle de Ventas y Movimientos ──────────────────────── */
 function DrawerDetalleVentas({ opened, onClose, resumenApertura }) {
+    const [filtroMovimientos, setFiltroMovimientos] = useState('TODOS');
+
     const totales = resumenApertura?.totales;
-    const totalVentas = totales ? Number(totales.totalVentas ?? 0) : 0;
-    const transacciones = totales ? Number(totales.transaccionesVentas ?? 0) : 0;
-    const ticketPromedio = totales ? Number(totales.ticketPromedio ?? 0) : 0;
-    const metodos = totales?.ventasPorMetodoPago ?? [];
+    const totalVentas = Number(totales?.totalVentas ?? resumenApertura?.totalVentas ?? 0);
+    const transacciones = Number(totales?.transaccionesVentas ?? resumenApertura?.cantidadVentas ?? 0);
+    const totalVentasCanceladas = Number(totales?.totalVentasCanceladas ?? resumenApertura?.totalVentasCanceladas ?? 0);
+    const cantidadVentasCanceladas = Number(totales?.cantidadVentasCanceladas ?? 0);
+
+    const totalVentasEfectivo = Number(totales?.totalVentasEfectivo ?? resumenApertura?.totalVentasEfectivo ?? 0);
+    const totalVentasTarjeta = Number(totales?.totalVentasTarjeta ?? resumenApertura?.totalVentasTarjeta ?? 0);
+    const totalVentasTransferencia = Number(totales?.totalVentasTransferencia ?? resumenApertura?.totalVentasTransferencia ?? 0);
+    const totalVentasMercadoPago = Number(totales?.totalVentasMercadoPago ?? resumenApertura?.totalVentasMercadoPago ?? 0);
+
+    const totalVisitas = Number(totales?.totalVisitas ?? resumenApertura?.totalVisitas ?? 0);
+    const cantidadVisitas = Number(totales?.cantidadVisitas ?? resumenApertura?.cantidadVisitas ?? 0);
+    const visitasEfectivo = Number(totales?.visitasEfectivo ?? resumenApertura?.visitasEfectivo ?? 0);
+    const visitasTarjeta = Number(totales?.visitasTarjeta ?? resumenApertura?.visitasTarjeta ?? 0);
+    const visitasTransferencia = Number(totales?.visitasTransferencia ?? resumenApertura?.visitasTransferencia ?? 0);
+
+    const totalIngresosDia = Number(
+        totales?.totalIngresosDia
+        ?? resumenApertura?.totalIngresosDia
+        ?? (totalVentas + totalVisitas)
+    );
+    const totalCobrosDigitales = Number(
+        totales?.totalCobrosDigitales
+        ?? resumenApertura?.totalCobrosDigitales
+        ?? (totalVentasTarjeta + totalVentasTransferencia + totalVentasMercadoPago + visitasTarjeta + visitasTransferencia)
+    );
+
+    const totalEntradasEfectivo = Number(resumenApertura?.totalEntradasEfectivo ?? resumenApertura?.totalEntradas ?? 0);
+    const totalSalidasEfectivo = Number(resumenApertura?.totalSalidasEfectivo ?? resumenApertura?.totalSalidas ?? 0);
+    const flujoEfectivo = totalEntradasEfectivo - totalSalidasEfectivo;
+
+    const metodosRaw = totales?.ventasPorMetodoPago ?? resumenApertura?.ventasPorMetodoPago ?? [];
+    const visitasPorMetodo = totales?.visitasPorMetodo ?? resumenApertura?.visitasPorMetodo ?? [];
+
+    const contarVentasCanal = (filtro) => metodosRaw
+        .filter((m) => filtro(String(m.codigo ?? '').toUpperCase(), String(m.nombre ?? '').toUpperCase()))
+        .reduce((acc, m) => acc + Number(m.cantidad ?? m.transacciones ?? 0), 0);
+    const contarVisitasCanal = (metodo) => visitasPorMetodo
+        .filter((v) => String(v.metodoPago ?? '').toUpperCase() === metodo)
+        .reduce((acc, v) => acc + Number(v.cantidad ?? 0), 0);
+
+    const canales = [
+        {
+            nombre: 'Efectivo',
+            ventasCant: contarVentasCanal((c, n) => c === 'EFECTIVO' || n.includes('EFECTIVO')),
+            visitasCant: contarVisitasCanal('EFECTIVO'),
+            total: totalVentasEfectivo + visitasEfectivo,
+        },
+        {
+            nombre: 'Tarjeta',
+            ventasCant: contarVentasCanal((c, n) => c === 'TERMINAL_MANUAL' || c === 'TARJETA' || n.includes('TARJETA')),
+            visitasCant: contarVisitasCanal('TARJETA'),
+            total: totalVentasTarjeta + visitasTarjeta,
+        },
+        {
+            nombre: 'Transferencia',
+            ventasCant: contarVentasCanal((c, n) => c === 'TRANSFERENCIA' || n.includes('TRANSFERENCIA')),
+            visitasCant: contarVisitasCanal('TRANSFERENCIA'),
+            total: totalVentasTransferencia + visitasTransferencia,
+        },
+        {
+            nombre: 'Mercado Pago',
+            ventasCant: contarVentasCanal((c, n) => c === 'MERCADO_PAGO' || n.includes('MERCADO')),
+            visitasCant: 0,
+            total: totalVentasMercadoPago,
+        },
+    ].filter((c) => c.total > 0 || c.ventasCant > 0 || c.visitasCant > 0);
 
     const movimientos = resumenApertura?.movimientos ?? [];
     const entradas = movimientos.filter((m) => m.tipo === 'ENTRADA');
     const salidas = movimientos.filter((m) => m.tipo === 'SALIDA');
-    const totalEntradas = Number(resumenApertura?.totalEntradas ?? 0);
-    const totalSalidas = Number(resumenApertura?.totalSalidas ?? 0);
-    const balanceMovimientos = totalEntradas - totalSalidas;
+    const movimientosVisibles = filtroMovimientos === 'ENTRADAS'
+        ? entradas
+        : filtroMovimientos === 'SALIDAS'
+            ? salidas
+            : movimientos;
 
-    const getMetodoIcon = (nombre = '') => {
-        const n = nombre.toLowerCase();
-        if (n.includes('efectivo')) return { icon: <IconCash size={16} />, color: 'green' };
-        if (n.includes('deb') || n.includes('déb')) return { icon: <IconCreditCard size={16} />, color: 'blue' };
-        if (n.includes('cred') || n.includes('créd')) return { icon: <IconCreditCard size={16} />, color: 'indigo' };
-        if (n.includes('transf') || n.includes('spei')) return { icon: <IconDeviceMobile size={16} />, color: 'cyan' };
-        return { icon: <IconWallet size={16} />, color: 'gray' };
+    const formatearHora = (fecha) => {
+        if (!fecha) return '—';
+        try {
+            return new Date(fecha).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+        } catch {
+            return '—';
+        }
+    };
+
+    const describirOperaciones = (ventasCant, visitasCant) => {
+        const partes = [];
+        if (ventasCant > 0) partes.push(`${ventasCant} venta${ventasCant === 1 ? '' : 's'}`);
+        if (visitasCant > 0) partes.push(`${visitasCant} visita${visitasCant === 1 ? '' : 's'}`);
+        return partes.length > 0 ? partes.join(' · ') : '0';
     };
 
     return (
@@ -144,211 +257,173 @@ function DrawerDetalleVentas({ opened, onClose, resumenApertura }) {
             opened={opened}
             onClose={onClose}
             position="right"
-            size={740}
+            size={680}
             zIndex={1000000}
             title={
                 <Group gap="sm">
-                    <ThemeIcon size={38} radius="md" variant="light" color="orange" style={{ backgroundColor: '#FFF4EC', color: '#FF6A00' }}>
-                        <IconReportAnalytics size={22} stroke={1.8} />
+                    <ThemeIcon size={36} radius="md" variant="light" color="gray">
+                        <IconReportAnalytics size={20} stroke={1.8} />
                     </ThemeIcon>
                     <div>
                         <Title order={4} fw={700} c="#1E293B">Detalle de Ventas y Movimientos</Title>
-                        <Text size="xs" c="dimmed">Auditoría del turno en curso y flujo de efectivo</Text>
+                        <Text size="xs" c="dimmed">Ingresos por método de pago y movimientos de la apertura</Text>
                     </div>
                 </Group>
             }
             styles={{
                 header: {
                     borderBottom: '1px solid #E2E8F0',
-                    paddingBottom: 16,
+                    paddingBottom: 14,
                     marginBottom: 0,
                 },
                 body: {
                     display: 'flex',
                     flexDirection: 'column',
-                    padding: '16px 20px',
+                    padding: '18px 20px',
                     minHeight: 'calc(100vh - 80px)',
                 },
             }}
         >
             <div style={{ flex: 1, paddingBottom: 16 }}>
-                <Stack gap="md">
-                    {/* ─── Card 1: Ventas del Turno ─── */}
-                    <SectionCard
-                        icon={<IconReportAnalytics size={22} stroke={1.8} />}
-                        iconBg="#FFF4EC"
-                        iconColor="#FF6A00"
-                        title="Ventas del Turno"
-                        subtitle="Métricas de ventas y cobros procesados en este turno"
-                        rightAmount={`$${totalVentas.toFixed(2)}`}
-                        rightAmountColor="#FF6A00"
-                        collapsible={true}
-                        defaultOpen={true}
-                    >
-                        <Stack gap="sm">
-                            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#FFF4EC', borderColor: '#FFD8A8' }}>
-                                    <Text size="xs" c="#FF6A00" fw={700} tt="uppercase">Total Ventas</Text>
-                                    <Text fw={800} size="xl" c="#FF6A00">$${totalVentas.toFixed(2)}</Text>
-                                </Paper>
-                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>
-                                    <Text size="xs" c="dimmed" fw={600} tt="uppercase">Transacciones</Text>
-                                    <Text fw={800} size="xl" c="#1E293B">{transacciones}</Text>
-                                </Paper>
-                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>
-                                    <Text size="xs" c="dimmed" fw={600} tt="uppercase">Ticket Promedio</Text>
-                                    <Text fw={800} size="xl" c="#1E293B">$${ticketPromedio.toFixed(2)}</Text>
-                                </Paper>
-                            </SimpleGrid>
-
-                            <Text size="xs" fw={700} c="dimmed" tt="uppercase" mt="xs">
-                                Ventas por Método de Pago
+                <Stack gap="lg">
+                    <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                        <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                            <Text size="xs" c="dimmed" fw={600} tt="uppercase">Ingresos totales</Text>
+                            <Text fw={800} size="xl" c="#1E293B" mt={4}>
+                                ${totalIngresosDia.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                             </Text>
-                            {metodos.length > 0 ? (
-                                <Stack gap="xs">
-                                    {metodos.map((m) => {
-                                        const { icon, color } = getMetodoIcon(m.nombre);
-                                        const totalNum = Number(m.total ?? 0);
-                                        const pct = totalVentas > 0 ? ((totalNum / totalVentas) * 100).toFixed(1) : '0.0';
+                            <Text size="xs" c="dimmed" mt={2}>
+                                {transacciones} venta{transacciones === 1 ? '' : 's'} · {cantidadVisitas} visita{cantidadVisitas === 1 ? '' : 's'}
+                            </Text>
+                        </Paper>
 
+                        <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                            <Text size="xs" c="dimmed" fw={600} tt="uppercase">Cobros digitales</Text>
+                            <Text fw={800} size="xl" c="blue.7" mt={4}>
+                                ${totalCobrosDigitales.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                            </Text>
+                            <Text size="xs" c="dimmed" mt={2}>
+                                Tarjeta · Transf. · MP
+                            </Text>
+                        </Paper>
+
+                        <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                            <Text size="xs" c="dimmed" fw={600} tt="uppercase">Flujo en efectivo</Text>
+                            <Text fw={800} size="xl" c={flujoEfectivo >= 0 ? 'teal.8' : 'red.7'} mt={4}>
+                                {flujoEfectivo >= 0 ? '+' : '-'}${Math.abs(flujoEfectivo).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                            </Text>
+                            <Text size="xs" c="dimmed" mt={2}>
+                                +${totalEntradasEfectivo.toFixed(2)} / -${totalSalidasEfectivo.toFixed(2)}
+                            </Text>
+                        </Paper>
+                    </SimpleGrid>
+
+                    {totalVentasCanceladas > 0 && (
+                        <Alert color="red" variant="light" radius="md" py="xs">
+                            <Group justify="space-between" wrap="wrap" gap="xs">
+                                <Text size="xs" fw={600}>
+                                    {cantidadVentasCanceladas} venta{cantidadVentasCanceladas === 1 ? '' : 's'} cancelada{cantidadVentasCanceladas === 1 ? '' : 's'} (no sumadas a ingresos)
+                                </Text>
+                                <Text size="xs" fw={700}>-${totalVentasCanceladas.toFixed(2)}</Text>
+                            </Group>
+                        </Alert>
+                    )}
+
+                    <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                        <Group justify="space-between" mb="sm">
+                            <Text size="xs" fw={700} c="dimmed" tt="uppercase">Desglose por método de pago</Text>
+                            <Text size="xs" fw={700} c="#1E293B">${totalIngresosDia.toFixed(2)}</Text>
+                        </Group>
+
+                        {canales.length > 0 ? (
+                            <Table withTableBorder style={{ fontSize: 13 }}>
+                                <Table.Thead>
+                                    <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
+                                        <Table.Th>Método</Table.Th>
+                                        <Table.Th>Operaciones</Table.Th>
+                                        <Table.Th style={{ textAlign: 'right' }}>Total</Table.Th>
+                                    </Table.Tr>
+                                </Table.Thead>
+                                <Table.Tbody>
+                                    {canales.map((c) => (
+                                        <Table.Tr key={c.nombre}>
+                                            <Table.Td fw={600}>{c.nombre}</Table.Td>
+                                            <Table.Td c="dimmed">{describirOperaciones(c.ventasCant, c.visitasCant)}</Table.Td>
+                                            <Table.Td style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                                ${c.total.toFixed(2)}
+                                            </Table.Td>
+                                        </Table.Tr>
+                                    ))}
+                                </Table.Tbody>
+                            </Table>
+                        ) : (
+                            <Text size="sm" c="dimmed" ta="center" py="sm">
+                                Sin ventas ni visitas registradas en esta apertura.
+                            </Text>
+                        )}
+                    </Paper>
+
+                    <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                        <Group justify="space-between" align="center" mb="sm" wrap="wrap" gap="xs">
+                            <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                                Movimientos ({movimientosVisibles.length})
+                            </Text>
+                            <SegmentedControl
+                                size="xs"
+                                value={filtroMovimientos}
+                                onChange={setFiltroMovimientos}
+                                data={[
+                                    { value: 'TODOS', label: `Todos (${movimientos.length})` },
+                                    { value: 'ENTRADAS', label: `Entradas (${entradas.length})` },
+                                    { value: 'SALIDAS', label: `Salidas (${salidas.length})` },
+                                ]}
+                            />
+                        </Group>
+
+                        {movimientosVisibles.length > 0 ? (
+                            <Table withTableBorder striped style={{ fontSize: 12.5 }}>
+                                <Table.Thead>
+                                    <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
+                                        <Table.Th style={{ width: 68 }}>Hora</Table.Th>
+                                        <Table.Th>Concepto</Table.Th>
+                                        <Table.Th style={{ width: 115 }}>Método</Table.Th>
+                                        <Table.Th style={{ textAlign: 'right', width: 105 }}>Monto</Table.Th>
+                                    </Table.Tr>
+                                </Table.Thead>
+                                <Table.Tbody>
+                                    {movimientosVisibles.map((m) => {
+                                        const esEnt = m.tipo === 'ENTRADA';
+                                        const metodoPago = obtenerEtiquetaMetodoPagoMovimiento(m);
                                         return (
-                                            <Paper key={m.metodoPagoId ?? m.nombre} p="xs" radius="md" withBorder style={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0' }}>
-                                                <Group justify="space-between" mb={4}>
-                                                    <Group gap="xs">
-                                                        <ThemeIcon color={color} variant="light" radius="md" size="sm">
-                                                            {icon}
-                                                        </ThemeIcon>
-                                                        <Text fw={600} size="xs" c="#1E293B">{m.nombre}</Text>
-                                                    </Group>
-                                                    <Group gap="xs">
-                                                        <Badge color={color} variant="light" size="xs">{m.transacciones} ops</Badge>
-                                                        <Text fw={700} size="xs">$${totalNum.toFixed(2)} ({pct}%)</Text>
-                                                    </Group>
-                                                </Group>
-                                                <Progress value={Number(pct)} color={color} size="xs" radius="xl" />
-                                            </Paper>
+                                            <Table.Tr key={m.id}>
+                                                <Table.Td c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                                                    {formatearHora(m.createdAt)}
+                                                </Table.Td>
+                                                <Table.Td>{m.concepto}</Table.Td>
+                                                <Table.Td>
+                                                    <Badge color="gray" size="xs" variant="light">
+                                                        {metodoPago}
+                                                    </Badge>
+                                                </Table.Td>
+                                                <Table.Td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                                    <Text fw={700} size="xs" c={esEnt ? 'teal.8' : 'red.7'}>
+                                                        {esEnt ? '+' : '-'}${Number(m.monto ?? 0).toFixed(2)}
+                                                    </Text>
+                                                </Table.Td>
+                                            </Table.Tr>
                                         );
                                     })}
-                                </Stack>
-                            ) : (
-                                <Paper p="md" radius="md" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0', textAlign: 'center' }}>
-                                    <ThemeIcon size={36} radius="xl" variant="light" color="gray" mx="auto" mb="xs">
-                                        <IconReceiptOff size={18} />
-                                    </ThemeIcon>
-                                    <Text size="xs" fw={600} c="#475569">Sin ventas registradas</Text>
-                                    <Text size="xs" c="dimmed">No se han registrado ventas ni transacciones en esta apertura.</Text>
-                                </Paper>
-                            )}
-                        </Stack>
-                    </SectionCard>
-
-                    {/* ─── Card 2: Movimientos Manuales del Turno ─── */}
-                    <SectionCard
-                        icon={<IconArrowsExchange size={22} stroke={1.8} />}
-                        iconBg="#FFF4EC"
-                        iconColor="#FF6A00"
-                        title="Movimientos Manuales del Turno"
-                        subtitle="Entradas y salidas manuales de efectivo registradas"
-                        rightAmount={`${balanceMovimientos >= 0 ? '+' : ''}$${balanceMovimientos.toFixed(2)}`}
-                        rightAmountColor={balanceMovimientos >= 0 ? '#2B8A3E' : '#E03131'}
-                        collapsible={true}
-                        defaultOpen={true}
-                    >
-                        <Stack gap="sm">
-                            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#EBFBEE', borderColor: '#B7EBD0' }}>
-                                    <Text size="xs" c="#2B8A3E" fw={700} tt="uppercase">Total Entradas (+)</Text>
-                                    <Text fw={800} size="md" c="#2B8A3E">+$${totalEntradas.toFixed(2)}</Text>
-                                </Paper>
-                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#FFF5F5', borderColor: '#FAD1CE' }}>
-                                    <Text size="xs" c="#E03131" fw={700} tt="uppercase">Total Salidas (-)</Text>
-                                    <Text fw={800} size="md" c="#E03131">-$${totalSalidas.toFixed(2)}</Text>
-                                </Paper>
-                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>
-                                    <Text size="xs" c="dimmed" fw={600} tt="uppercase">Balance Neto</Text>
-                                    <Text fw={800} size="md" c={balanceMovimientos >= 0 ? '#2B8A3E' : '#E03131'}>
-                                        {balanceMovimientos >= 0 ? '+' : ''}$${balanceMovimientos.toFixed(2)}
-                                    </Text>
-                                </Paper>
-                            </SimpleGrid>
-
-                            <Accordion variant="separated" radius="md" defaultValue={['entradas', 'salidas']} multiple>
-                                <Accordion.Item value="entradas" style={{ borderColor: '#E2E8F0' }}>
-                                    <Accordion.Control icon={<ThemeIcon color="green" variant="light" radius="md" size="sm"><IconCash size={14} /></ThemeIcon>}>
-                                        <Group justify="space-between" w="100%" pr="sm">
-                                            <Text fw={600} size="xs" c="#1E293B">Ingresos de Efectivo (+)</Text>
-                                            <Badge color="green" variant="light" size="xs">+$${totalEntradas.toFixed(2)}</Badge>
-                                        </Group>
-                                    </Accordion.Control>
-                                    <Accordion.Panel>
-                                        {entradas.length > 0 ? (
-                                            <Table withTableBorder withColumnBorders style={{ fontSize: 12 }}>
-                                                <Table.Thead>
-                                                    <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
-                                                        <Table.Th style={{ width: 60 }}>#</Table.Th>
-                                                        <Table.Th>Concepto</Table.Th>
-                                                        <Table.Th style={{ textAlign: 'right', width: 120 }}>Monto</Table.Th>
-                                                    </Table.Tr>
-                                                </Table.Thead>
-                                                <Table.Tbody>
-                                                    {entradas.map((m) => (
-                                                        <Table.Tr key={m.id}>
-                                                            <Table.Td fw={600}>#{m.id}</Table.Td>
-                                                            <Table.Td>{m.concepto}</Table.Td>
-                                                            <Table.Td style={{ textAlign: 'right' }}>
-                                                                <Text fw={700} size="xs" c="green">+$${Number(m.monto).toFixed(2)}</Text>
-                                                            </Table.Td>
-                                                        </Table.Tr>
-                                                    ))}
-                                                </Table.Tbody>
-                                            </Table>
-                                        ) : (
-                                            <Text size="xs" c="dimmed" ta="center" py="xs">Sin entradas registradas.</Text>
-                                        )}
-                                    </Accordion.Panel>
-                                </Accordion.Item>
-
-                                <Accordion.Item value="salidas" style={{ borderColor: '#E2E8F0' }}>
-                                    <Accordion.Control icon={<ThemeIcon color="red" variant="light" radius="md" size="sm"><IconArrowsExchange size={14} /></ThemeIcon>}>
-                                        <Group justify="space-between" w="100%" pr="sm">
-                                            <Text fw={600} size="xs" c="#1E293B">Egresos de Efectivo (-)</Text>
-                                            <Badge color="red" variant="light" size="xs">-$${totalSalidas.toFixed(2)}</Badge>
-                                        </Group>
-                                    </Accordion.Control>
-                                    <Accordion.Panel>
-                                        {salidas.length > 0 ? (
-                                            <Table withTableBorder withColumnBorders style={{ fontSize: 12 }}>
-                                                <Table.Thead>
-                                                    <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
-                                                        <Table.Th style={{ width: 60 }}>#</Table.Th>
-                                                        <Table.Th>Concepto</Table.Th>
-                                                        <Table.Th style={{ textAlign: 'right', width: 120 }}>Monto</Table.Th>
-                                                    </Table.Tr>
-                                                </Table.Thead>
-                                                <Table.Tbody>
-                                                    {salidas.map((m) => (
-                                                        <Table.Tr key={m.id}>
-                                                            <Table.Td fw={600}>#{m.id}</Table.Td>
-                                                            <Table.Td>{m.concepto}</Table.Td>
-                                                            <Table.Td style={{ textAlign: 'right' }}>
-                                                                <Text fw={700} size="xs" c="red">-$${Number(m.monto).toFixed(2)}</Text>
-                                                            </Table.Td>
-                                                        </Table.Tr>
-                                                    ))}
-                                                </Table.Tbody>
-                                            </Table>
-                                        ) : (
-                                            <Text size="xs" c="dimmed" ta="center" py="xs">Sin salidas registradas.</Text>
-                                        )}
-                                    </Accordion.Panel>
-                                </Accordion.Item>
-                            </Accordion>
-                        </Stack>
-                    </SectionCard>
+                                </Table.Tbody>
+                            </Table>
+                        ) : (
+                            <Text size="sm" c="dimmed" ta="center" py="sm">
+                                Sin movimientos para este filtro.
+                            </Text>
+                        )}
+                    </Paper>
                 </Stack>
             </div>
 
-            {/* Footer sticky del Drawer */}
             <Group
                 justify="flex-start"
                 pt="md"
@@ -377,16 +452,11 @@ function DrawerDetalleVentas({ opened, onClose, resumenApertura }) {
 function CorteForm({ form, errors, onChange, fieldOptions }) {
     const [modalVentasAbierto, setModalVentasAbierto] = useState(false);
     const [resumenApertura, setResumenApertura] = useState(null);
+    const onChangeRef = useRef(onChange);
 
-    // Estado local para conteo de billetes de cierre
-    const [conteoCierre, setConteoCierre] = useState(() => {
-        if (form.desgloseFin && typeof form.desgloseFin === 'object') {
-            return form.desgloseFin;
-        }
-        const init = {};
-        for (const d of DENOMINACIONES) init[d.valor] = '';
-        return init;
-    });
+    useEffect(() => {
+        onChangeRef.current = onChange;
+    }, [onChange]);
 
     // Cargar datos de la apertura cuando cambia
     useEffect(() => {
@@ -423,43 +493,38 @@ function CorteForm({ form, errors, onChange, fieldOptions }) {
 
     useEffect(() => {
         if (desgloseInicio) {
-            onChange('desgloseInicio', desgloseInicio);
+            onChangeRef.current('desgloseInicio', desgloseInicio);
         }
-    }, [desgloseInicio, onChange]);
-
-    // Actualizar conteo de denominación y recalcular total
-    const actualizarConteoCierre = (valor, cantidad) => {
-        let cant = 0;
-        if (cantidad !== '' && !isNaN(Number(cantidad))) {
-            cant = Math.max(0, Math.min(1000, Math.floor(Number(cantidad))));
-        }
-        const valToStore = cantidad === '' ? '' : cant;
-        const nuevoConteo = { ...conteoCierre, [valor]: valToStore };
-        setConteoCierre(nuevoConteo);
-
-        let total = 0;
-        for (const d of DENOMINACIONES) {
-            const raw = nuevoConteo[d.valor];
-            const c = (raw === '' || raw === null || raw === undefined) ? 0 : Number(raw) || 0;
-            total += d.valor * c;
-        }
-        total = Math.round(total * 100) / 100;
-        total = Math.min(total, 200000);
-        onChange('efectivoContado', total);
-        onChange('desgloseFin', nuevoConteo);
-        onChange('desgloseInicio', desgloseInicio);
-    };
+    }, [desgloseInicio]);
 
     const fondoInicial = resumenApertura
         ? Number(resumenApertura.montoInicial ?? resumenApertura.apertura?.montoInicial ?? 0)
         : 0;
-    const totalEntradas = resumenApertura ? Number(resumenApertura.totalEntradas ?? 0) : 0;
-    const totalSalidas = resumenApertura ? Number(resumenApertura.totalSalidas ?? 0) : 0;
+    const totalEntradasEfectivo = resumenApertura
+        ? Number(resumenApertura.totalEntradasEfectivo ?? resumenApertura.totalVentasEfectivo ?? 0)
+        : 0;
+    const totalSalidasEfectivo = resumenApertura
+        ? Number(resumenApertura.totalSalidasEfectivo ?? 0)
+        : 0;
+
     const totalVentasEfectivo = resumenApertura ? Number(resumenApertura.totalVentasEfectivo ?? 0) : 0;
+    const totalVentasTarjeta = resumenApertura ? Number(resumenApertura.totalVentasTarjeta ?? 0) : 0;
+    const totalVentasTransferencia = resumenApertura ? Number(resumenApertura.totalVentasTransferencia ?? 0) : 0;
+    const totalVentasMercadoPago = resumenApertura ? Number(resumenApertura.totalVentasMercadoPago ?? 0) : 0;
+    const totalVisitas = resumenApertura ? Number(resumenApertura.totalVisitas ?? 0) : 0;
+    const cantidadVisitas = resumenApertura ? Number(resumenApertura.cantidadVisitas ?? 0) : 0;
+    const totalIngresosDia = resumenApertura
+        ? Number(
+            resumenApertura.totalIngresosDia
+            ?? (totalVentasEfectivo + totalVentasTarjeta + totalVentasTransferencia + totalVentasMercadoPago + totalVisitas)
+        )
+        : 0;
+
     const efectivoEsperado = resumenApertura?.saldoDisponible !== undefined
         ? Number(resumenApertura.saldoDisponible)
-        : (fondoInicial + totalEntradas - totalSalidas + totalVentasEfectivo);
-    const efectivoContado = Number(form.efectivoContado || 0);
+        : fondoInicial + totalEntradasEfectivo - totalSalidasEfectivo;
+    const tieneMontoContado = form.efectivoContado !== '' && form.efectivoContado !== null && form.efectivoContado !== undefined;
+    const efectivoContado = tieneMontoContado ? Number(form.efectivoContado) : 0;
     const diferencia = efectivoContado - efectivoEsperado;
 
     return (
@@ -470,40 +535,34 @@ function CorteForm({ form, errors, onChange, fieldOptions }) {
                 resumenApertura={resumenApertura}
             />
 
-            {/* Alerta de movimientos pendientes */}
             {resumenApertura?.movimientosPendientes > 0 && (
                 <Alert
                     color="red"
-                    variant="filled"
+                    variant="light"
                     radius="md"
-                    icon={<IconAlertCircle size={20} />}
-                    title="Movimientos de caja pendientes de validación"
+                    icon={<IconAlertCircle size={18} />}
+                    title="Movimientos pendientes de validación"
                 >
-                    Existen <b>{resumenApertura.movimientosPendientes} movimiento(s)</b> de este turno en estado PENDIENTE.
-                    Debe validarlos antes de realizar el corte.
+                    Hay <b>{resumenApertura.movimientosPendientes} movimiento(s)</b> en estado pendiente. Valídalos antes de cerrar el corte.
                 </Alert>
             )}
 
-            {/* ── Card 1: Datos del arqueo ── */}
+            {/* ── Bloque 1: Caja y responsable ── */}
             <SectionCard
-                icon={<IconFileText size={22} stroke={1.8} />}
-                iconBg="#FFF4EC"
-                iconColor="#FF6A00"
-                title="Datos del arqueo"
-                subtitle="Selecciona la apertura y el empleado que realiza el corte de caja."
-                collapsible={false}
+                icon={<IconFileText size={20} stroke={1.8} />}
+                title="Caja y responsable"
             >
                 <Stack gap="sm">
                     <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
                         <NativeSelect
-                            label="Apertura de Caja"
+                            label="Caja abierta"
                             withAsterisk
                             value={form.aperturaCajaId ?? ''}
                             error={errors.aperturaCajaId}
                             size="md"
                             radius="md"
                             leftSection={<IconCalendar size={16} stroke={1.5} />}
-                            data={[{ value: '', label: 'Selecciona una apertura activa' }, ...(fieldOptions.aperturaCajaId ?? [])]}
+                            data={[{ value: '', label: 'Selecciona una caja abierta' }, ...(fieldOptions.aperturaCajaId ?? [])]}
                             onChange={(e) => onChange('aperturaCajaId', e.currentTarget.value)}
                         />
                         <NativeSelect
@@ -519,13 +578,13 @@ function CorteForm({ form, errors, onChange, fieldOptions }) {
                         />
                     </SimpleGrid>
 
-                    <Group justify="flex-start" mt="xs">
+                    <Group justify="flex-start">
                         <Button
                             variant="light"
                             color="orange"
                             size="xs"
                             radius="md"
-                            leftSection={<IconReportAnalytics size={16} />}
+                            leftSection={<IconReportAnalytics size={15} />}
                             onClick={() => setModalVentasAbierto(true)}
                             disabled={!form.aperturaCajaId}
                         >
@@ -535,130 +594,126 @@ function CorteForm({ form, errors, onChange, fieldOptions }) {
                 </Stack>
             </SectionCard>
 
-            {/* ── Card 2: Conteo y Arqueo de Efectivo ── */}
+            {/* ── Bloque 2: Ventas y cobros del día ── */}
+            {form.aperturaCajaId && (
+                <SectionCard
+                    icon={<IconReportAnalytics size={20} stroke={1.8} />}
+                    title="Ventas y cobros del día"
+                    rightAmount={`$${totalIngresosDia.toFixed(2)}`}
+                    rightAmountColor="#1E293B"
+                >
+                    <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0' }}>
+                        <Stack gap={8}>
+                            <Group justify="space-between">
+                                <Text size="sm" c="dimmed">Efectivo</Text>
+                                <Text size="sm" fw={600}>${totalVentasEfectivo.toFixed(2)}</Text>
+                            </Group>
+                            <Group justify="space-between">
+                                <Text size="sm" c="dimmed">Tarjeta</Text>
+                                <Text size="sm" fw={600}>${totalVentasTarjeta.toFixed(2)}</Text>
+                            </Group>
+                            <Group justify="space-between">
+                                <Text size="sm" c="dimmed">Transferencia</Text>
+                                <Text size="sm" fw={600}>${totalVentasTransferencia.toFixed(2)}</Text>
+                            </Group>
+                            <Group justify="space-between">
+                                <Text size="sm" c="dimmed">Mercado Pago</Text>
+                                <Text size="sm" fw={600}>${totalVentasMercadoPago.toFixed(2)}</Text>
+                            </Group>
+                            {(totalVisitas > 0 || cantidadVisitas > 0) && (
+                                <Group justify="space-between">
+                                    <Text size="sm" c="dimmed">Visitas ({cantidadVisitas})</Text>
+                                    <Text size="sm" fw={600}>${totalVisitas.toFixed(2)}</Text>
+                                </Group>
+                            )}
+                            <Divider my={2} />
+                            <Group justify="space-between">
+                                <Text size="sm" fw={700} c="#1E293B">Total vendido del día</Text>
+                                <Text size="md" fw={800} c="#FF6A00">${totalIngresosDia.toFixed(2)}</Text>
+                            </Group>
+                        </Stack>
+                    </Paper>
+                </SectionCard>
+            )}
+
+            {/* ── Bloque 3: Arqueo de efectivo en cajón ── */}
             <SectionCard
-                icon={<IconCash size={22} stroke={1.8} />}
-                iconBg="#FFF4EC"
-                iconColor="#FF6A00"
-                title="Conteo y Arqueo de Efectivo"
-                subtitle="Desglose por denominación de billetes y monedas"
-                collapsible={true}
-                defaultOpen={true}
+                icon={<IconCash size={20} stroke={1.8} />}
+                title="Arqueo de efectivo en cajón"
             >
                 <Stack gap="sm">
-                    <Table withTableBorder withColumnBorders style={{ fontSize: 13 }}>
-                        <Table.Thead>
-                            <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
-                                <Table.Th>Denominación</Table.Th>
-                                <Table.Th style={{ width: 120, textAlign: 'center' }}>Cantidad</Table.Th>
-                                <Table.Th style={{ textAlign: 'right', width: 140 }}>Subtotal</Table.Th>
-                            </Table.Tr>
-                        </Table.Thead>
-                        <Table.Tbody>
-                            {DENOMINACIONES.map((d) => {
-                                const cantStr = conteoCierre[d.valor] ?? '';
-                                const cantNum = cantStr === '' ? 0 : Number(cantStr);
-                                const subtotal = d.valor * cantNum;
-
-                                return (
-                                    <Table.Tr key={d.valor}>
-                                        <Table.Td fw={600} style={{ color: '#1E293B' }}>{d.label}</Table.Td>
-                                        <Table.Td style={{ padding: 4 }}>
-                                            <NumberInput
-                                                size="xs"
-                                                min={0}
-                                                max={1000}
-                                                clampBehavior="strict"
-                                                allowDecimal={false}
-                                                placeholder="0"
-                                                value={cantStr}
-                                                onChange={(v) => actualizarConteoCierre(d.valor, v)}
-                                                styles={{ input: { textAlign: 'center', fontWeight: 600 } }}
-                                            />
-                                        </Table.Td>
-                                        <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>
-                                            ${subtotal.toFixed(2)}
-                                        </Table.Td>
-                                    </Table.Tr>
-                                );
-                            })}
-                        </Table.Tbody>
-                    </Table>
-
-                    <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#FFF4EC', borderColor: '#FFD8A8' }}>
-                        <Group justify="space-between" align="center">
-                            <Text fw={700} size="xs" c="#FF6A00">TOTAL EFECTIVO CONTADO:</Text>
-                            <Text fw={800} size="md" c="#FF6A00">${efectivoContado.toFixed(2)}</Text>
-                        </Group>
+                    <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>
+                        <Stack gap={6}>
+                            <Group justify="space-between">
+                                <Text size="xs" c="dimmed">Fondo inicial</Text>
+                                <Text fw={600} size="xs">${fondoInicial.toFixed(2)}</Text>
+                            </Group>
+                            <Group justify="space-between">
+                                <Text size="xs" c="dimmed">(+) Entradas en efectivo</Text>
+                                <Text fw={600} size="xs" c="green">+${totalEntradasEfectivo.toFixed(2)}</Text>
+                            </Group>
+                            <Group justify="space-between">
+                                <Text size="xs" c="dimmed">(-) Salidas en efectivo</Text>
+                                <Text fw={600} size="xs" c="red">-${totalSalidasEfectivo.toFixed(2)}</Text>
+                            </Group>
+                            <Divider my={2} />
+                            <Group justify="space-between">
+                                <Text fw={700} size="sm">Efectivo esperado en caja</Text>
+                                <Text fw={800} size="sm">${efectivoEsperado.toFixed(2)}</Text>
+                            </Group>
+                        </Stack>
                     </Paper>
-                </Stack>
-            </SectionCard>
 
-            {/* ── Card 3: Balance teórico del turno ── */}
-            <SectionCard
-                icon={<IconScale size={22} stroke={1.8} />}
-                iconBg="#FFF4EC"
-                iconColor="#FF6A00"
-                title="Balance teórico del turno"
-                subtitle="Diferencia entre el efectivo esperado y el contado"
-                rightAmount={`$${Math.abs(diferencia).toFixed(2)}`}
-                rightAmountColor={Math.abs(diferencia) < 0.01 ? '#2B8A3E' : (diferencia > 0 ? '#2B8A3E' : '#FF6A00')}
-                collapsible={true}
-                defaultOpen={true}
-            >
-                <Stack gap={6}>
-                    <Group justify="space-between">
-                        <Text size="xs" c="dimmed">Fondo Inicial de Caja:</Text>
-                        <Text fw={600} size="xs">${fondoInicial.toFixed(2)}</Text>
-                    </Group>
-                    <Group justify="space-between">
-                        <Text size="xs" c="dimmed">(+) Entradas registradas:</Text>
-                        <Text fw={600} size="xs" c="green">+${totalEntradas.toFixed(2)}</Text>
-                    </Group>
-                    <Group justify="space-between">
-                        <Text size="xs" c="dimmed">(-) Salidas autorizadas:</Text>
-                        <Text fw={600} size="xs" c="red">-${totalSalidas.toFixed(2)}</Text>
-                    </Group>
-                    {totalVentasEfectivo > 0 && (
-                        <Group justify="space-between">
-                            <Text size="xs" c="dimmed">(+) Ventas en Efectivo:</Text>
-                            <Text fw={600} size="xs" c="green">+${totalVentasEfectivo.toFixed(2)}</Text>
+                    <NumberInput
+                        label="Efectivo físico contado en caja"
+                        description="Escribe directamente el total de dinero en efectivo contado al cerrar"
+                        placeholder="0.00"
+                        withAsterisk
+                        prefix="$"
+                        decimalScale={2}
+                        thousandSeparator=","
+                        min={0}
+                        max={200000}
+                        size="md"
+                        radius="md"
+                        hideControls
+                        value={form.efectivoContado ?? ''}
+                        error={errors.efectivoContado}
+                        onChange={(val) => {
+                            const limpio = val === '' || val === null || val === undefined ? '' : Math.max(0, Number(val));
+                            onChange('efectivoContado', limpio);
+                            onChange('desgloseFin', null);
+                        }}
+                    />
+
+                    {tieneMontoContado && (
+                        <Group justify="space-between" align="center" px={2}>
+                            <Text size="sm" fw={600} c="#475569">Resultado del arqueo</Text>
+                            <Badge
+                                size="lg"
+                                radius="sm"
+                                variant="light"
+                                color={Math.abs(diferencia) < 0.01 ? 'green' : (diferencia > 0 ? 'teal' : 'red')}
+                            >
+                                {Math.abs(diferencia) < 0.01
+                                    ? 'Caja cuadrada ($0.00)'
+                                    : (diferencia > 0 ? `Sobrante +$${diferencia.toFixed(2)}` : `Faltante -$${Math.abs(diferencia).toFixed(2)}`)}
+                            </Badge>
                         </Group>
                     )}
-                    <Divider my={2} />
-                    <Group justify="space-between">
-                        <Text fw={700} size="xs">(=) Efectivo Teórico Esperado:</Text>
-                        <Text fw={800} size="xs">${efectivoEsperado.toFixed(2)}</Text>
-                    </Group>
-                    <Group justify="space-between">
-                        <Text fw={700} size="xs" c="#FF6A00">EFECTIVO CONTADO (FÍSICO):</Text>
-                        <Text fw={800} size="sm" c="#FF6A00">${efectivoContado.toFixed(2)}</Text>
-                    </Group>
-                    <Divider my={2} />
-                    <Group justify="space-between">
-                        <Text fw={700} size="xs" c={Math.abs(diferencia) < 0.01 ? 'green' : (diferencia > 0 ? 'green' : 'red')}>
-                            {Math.abs(diferencia) < 0.01
-                                ? 'Caja Cuadrada (Sin diferencia):'
-                                : (diferencia > 0 ? 'Sobrante en Caja (+):' : 'Faltante en Caja (-):')}
-                        </Text>
-                        <Text fw={800} size="sm" c={Math.abs(diferencia) < 0.01 ? 'green' : (diferencia > 0 ? 'green' : 'red')}>
-                            {diferencia > 0 ? '+' : ''}${diferencia.toFixed(2)}
-                        </Text>
-                    </Group>
 
-                    {Math.abs(diferencia) > 0.01 && (
+                    {tieneMontoContado && Math.abs(diferencia) >= 0.01 && (
                         <Alert
                             icon={<IconAlertCircle size={16} />}
                             color={diferencia < 0 ? 'red' : 'yellow'}
                             variant="light"
                             p="xs"
                             radius="md"
-                            mt="xs"
                         >
                             <Text size="xs" fw={600}>
                                 {diferencia < 0
-                                    ? `Se detectó un faltante de $${Math.abs(diferencia).toFixed(2)}. Es obligatorio justificar el motivo en el campo de observaciones.`
-                                    : `Se detectó un sobrante de $${diferencia.toFixed(2)}. Es obligatorio justificar el motivo en el campo de observaciones.`}
+                                    ? `Faltante de $${Math.abs(diferencia).toFixed(2)}. Justifica el motivo en observaciones.`
+                                    : `Sobrante de $${diferencia.toFixed(2)}. Justifica el motivo en observaciones.`}
                             </Text>
                         </Alert>
                     )}
@@ -679,7 +734,6 @@ function CorteForm({ form, errors, onChange, fieldOptions }) {
                 onChange={(e) => onChange('observaciones', e.currentTarget.value)}
             />
 
-            {/* Banner de errores si los hay */}
             {Object.keys(errors).length > 0 && Object.values(errors).some(Boolean) && (
                 <Alert
                     icon={<IconAlertCircle size={18} />}
@@ -705,10 +759,26 @@ function CorteForm({ form, errors, onChange, fieldOptions }) {
 
 /* ─── Drawer de Detalle y Auditoría del Corte de Caja ──────────────────────── */
 function DrawerDetalleCorte({ corte, opened, onClose, onValidar, onDescargarPdf }) {
+    const [detalleCorte, setDetalleCorte] = useState(null);
     const [movimientos, setMovimientos] = useState([]);
     const [cargando, setCargando] = useState(false);
 
     const aperturaId = corte?.aperturaCajaId ?? corte?.aperturaCaja?.id;
+
+    useEffect(() => {
+        if (!corte?.id || !opened) {
+            setDetalleCorte(null);
+            return;
+        }
+        api.corteCaja
+            .obtenerPorId(corte.id)
+            .then((r) => {
+                if (r.responseFlag === 0 && r.data) {
+                    setDetalleCorte(r.data);
+                }
+            })
+            .catch(() => setDetalleCorte(null));
+    }, [corte?.id, opened]);
 
     useEffect(() => {
         if (!aperturaId || !opened) return;
@@ -724,330 +794,187 @@ function DrawerDetalleCorte({ corte, opened, onClose, onValidar, onDescargarPdf 
 
     if (!corte) return null;
 
-    const montoInicial = Number(corte.aperturaCaja?.montoInicial ?? 0);
-    const totalEntradas = Number(corte.totalEntradas ?? 0);
-    const totalSalidas = Number(corte.totalSalidas ?? 0);
-    const totalVentasEfectivo = Number(corte.totalVentasEfectivo ?? 0);
-    const efectivoEsperado = montoInicial + totalEntradas - totalSalidas + totalVentasEfectivo;
-    const efectivoContado = Number(corte.efectivoContado ?? 0);
-    const diferencia = Number(corte.diferencia ?? (efectivoContado - efectivoEsperado));
-    const esValidado = corte.estado === 'VALIDADO';
+    const corteActual = detalleCorte || corte;
+    const montoInicial = Number(corteActual.aperturaCaja?.montoInicial ?? 0);
+    const totalEntradasEfectivo = Number(
+        corteActual.totalEntradasEfectivo ?? corteActual.totalVentasEfectivo ?? 0
+    );
+    const totalSalidasEfectivo = Number(corteActual.totalSalidasEfectivo ?? 0);
 
-    let desgloseFin = null;
-    try {
-        if (corte.desgloseFin) {
-            desgloseFin = typeof corte.desgloseFin === 'string'
-                ? JSON.parse(corte.desgloseFin)
-                : corte.desgloseFin;
-        }
-    } catch {
-        desgloseFin = null;
-    }
+    const esCorteSinDatosVentas = corteActual.totalVentas === null || corteActual.totalVentas === undefined;
 
-    let desgloseIni = null;
-    try {
-        if (corte.desgloseInicio) {
-            desgloseIni = typeof corte.desgloseInicio === 'string'
-                ? JSON.parse(corte.desgloseInicio)
-                : corte.desgloseInicio;
-        }
-    } catch {
-        desgloseIni = null;
-    }
+    const totalVentasEfectivo = Number(corteActual.totalVentasEfectivo ?? 0);
+    const totalVentasTarjeta = Number(corteActual.totalVentasTarjeta ?? 0);
+    const totalVentasTransferencia = Number(corteActual.totalVentasTransferencia ?? 0);
+    const totalVentasMercadoPago = Number(corteActual.totalVentasMercadoPago ?? 0);
+    const totalVisitas = Number(corteActual.totalVisitas ?? 0);
+    const cantidadVisitas = Number(corteActual.cantidadVisitas ?? 0);
+    const totalVentasCanceladas = Number(corteActual.totalVentasCanceladas ?? 0);
+    const totalCobradoDia = Number(
+        corteActual.totalIngresosDia
+        ?? (totalVentasEfectivo + totalVentasTarjeta + totalVentasTransferencia + totalVentasMercadoPago + totalVisitas)
+    );
 
-    // Totales de movimientos
-    const entradas = movimientos.filter((m) => m.tipo === 'ENTRADA');
-    const salidas = movimientos.filter((m) => m.tipo === 'SALIDA');
+    const efectivoContado = Number(corteActual.efectivoContado ?? 0);
+    const efectivoEsperado = corteActual.efectivoEsperado !== null && corteActual.efectivoEsperado !== undefined
+        ? Number(corteActual.efectivoEsperado)
+        : efectivoContado - Number(corteActual.diferencia ?? 0);
+    const diferencia = Number(corteActual.diferencia ?? (efectivoContado - efectivoEsperado));
+    const esValidado = corteActual.estado === 'VALIDADO';
+
+    const movimientosLimpios = movimientos.filter((m) => {
+        const est = String(m?.venta?.estado ?? '').trim().toLowerCase();
+        return !['cancelada', 'cancelado'].includes(est);
+    });
+    const totalEntradasMovs = movimientosLimpios.filter((m) => m.tipo === 'ENTRADA').reduce((acc, m) => acc + Number(m.monto || 0), 0);
+    const totalSalidasMovs = movimientosLimpios.filter((m) => m.tipo === 'SALIDA').reduce((acc, m) => acc + Number(m.monto || 0), 0);
 
     return (
         <Drawer
             opened={opened}
             onClose={onClose}
             position="right"
-            size={740}
+            size={680}
             zIndex={999999}
             title={
                 <Group gap="sm">
-                    <ThemeIcon size={38} radius="md" variant="light" color="orange" style={{ backgroundColor: '#FFF4EC', color: '#FF6A00' }}>
-                        <IconReportAnalytics size={22} stroke={1.8} />
+                    <ThemeIcon size={36} radius="md" variant="light" color="orange">
+                        <IconReportAnalytics size={20} stroke={1.8} />
                     </ThemeIcon>
                     <div>
-                        <Title order={4} fw={700} c="#1E293B">Detalle del corte #{corte.id}</Title>
-                        <Text size="xs" c="dimmed">Detalle completo de arqueo y movimientos</Text>
+                        <Title order={4} fw={700} c="#1E293B">Corte de Caja #{corteActual.id}</Title>
+                        <Text size="xs" c="dimmed">
+                            {corteActual.aperturaCaja?.caja?.nombre ?? 'Caja'} · {corteActual.empleado ? `${corteActual.empleado.nombre} ${corteActual.empleado.apellidoPaterno}` : '—'}
+                        </Text>
                     </div>
                 </Group>
             }
             styles={{
-                header: { borderBottom: '1px solid #E2E8F0', paddingBottom: 16, marginBottom: 0 },
+                header: { borderBottom: '1px solid #E2E8F0', paddingBottom: 14, marginBottom: 0 },
                 body: { display: 'flex', flexDirection: 'column', padding: '16px 20px', minHeight: 'calc(100vh - 80px)' },
             }}
         >
             <div style={{ flex: 1, paddingBottom: 16 }}>
-                {/* Header chips */}
-                <Group gap="xs" wrap="wrap" mb="md">
-                    <Badge variant="light" color="gray" leftSection={<IconCalendar size={13} />} size="md" radius="sm">
-                        Fecha de corte: {corte.fechaCorte ? new Date(corte.fechaCorte).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
-                    </Badge>
-                    <Badge variant="light" color="gray" leftSection={<IconUser size={13} />} size="md" radius="sm">
-                        Empleado: {corte.empleado ? `${corte.empleado.nombre} ${corte.empleado.apellidoPaterno}` : '—'}
-                    </Badge>
-                    <Badge variant="light" color="gray" leftSection={<IconCash size={13} />} size="md" radius="sm">
-                        Apertura: {corte.aperturaCaja?.caja?.nombre ?? 'Caja'} — Fondo: ${montoInicial.toFixed(2)}
-                    </Badge>
-                    <Badge color={esValidado ? 'green' : 'yellow'} variant="light" size="md" radius="sm">
-                        {corte.estado ?? 'PENDIENTE'}
+                <Group justify="space-between" mb="md" wrap="wrap" gap="xs">
+                    <Text size="xs" c="dimmed">
+                        Fecha de cierre: <b>{corteActual.fechaCorte ? new Date(corteActual.fechaCorte).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : '—'}</b>
+                    </Text>
+                    <Badge color={esValidado ? 'green' : 'yellow'} variant="light" size="sm" radius="sm">
+                        {esValidado ? 'Validado' : 'Pendiente de validar'}
                     </Badge>
                 </Group>
 
-                {/* Tabs de navegación */}
                 <Tabs defaultValue="resumen" color="orange">
                     <Tabs.List mb="md">
                         <Tabs.Tab value="resumen">Resumen</Tabs.Tab>
-                        <Tabs.Tab value="efectivo">Efectivo</Tabs.Tab>
-                        <Tabs.Tab value="billetes">Billetes y Monedas</Tabs.Tab>
-                        <Tabs.Tab value="movimientos">Movimientos ({movimientos.length})</Tabs.Tab>
+                        <Tabs.Tab value="movimientos">Movimientos ({movimientosLimpios.length})</Tabs.Tab>
                     </Tabs.List>
 
-                    {/* ── Tab: Resumen ── */}
                     <Tabs.Panel value="resumen">
                         <Stack gap="md">
-                            {/* Card 1: Fondo Inicial */}
-                            <SectionCard
-                                icon={<IconCoins size={22} stroke={1.8} />}
-                                iconBg="#E7F5FF"
-                                iconColor="#1C7ED6"
-                                title="Fondo inicial"
-                                subtitle="Monto asignado al inicio del turno"
-                                rightAmount={`$${montoInicial.toFixed(2)}`}
-                                rightAmountColor="#1C7ED6"
-                                collapsible={false}
-                            />
+                            {/* Bloque 1: Arqueo de efectivo */}
+                            <Paper p="md" radius="md" withBorder>
+                                <Text fw={700} size="sm" c="#1E293B" mb="xs">Arqueo de efectivo en cajón</Text>
+                                <Table withRowBorders verticalSpacing="xs">
+                                    <Table.Tbody>
+                                        <Table.Tr>
+                                            <Table.Td c="dimmed">Fondo inicial</Table.Td>
+                                            <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>${montoInicial.toFixed(2)}</Table.Td>
+                                        </Table.Tr>
+                                        <Table.Tr>
+                                            <Table.Td c="dimmed">(+) Entradas en efectivo</Table.Td>
+                                            <Table.Td style={{ textAlign: 'right', fontWeight: 600, color: '#2B8A3E' }}>+${totalEntradasEfectivo.toFixed(2)}</Table.Td>
+                                        </Table.Tr>
+                                        <Table.Tr>
+                                            <Table.Td c="dimmed">(-) Salidas en efectivo</Table.Td>
+                                            <Table.Td style={{ textAlign: 'right', fontWeight: 600, color: '#C92A2A' }}>-${totalSalidasEfectivo.toFixed(2)}</Table.Td>
+                                        </Table.Tr>
+                                        <Table.Tr>
+                                            <Table.Td fw={700}>Efectivo esperado en caja</Table.Td>
+                                            <Table.Td style={{ textAlign: 'right', fontWeight: 700 }}>${efectivoEsperado.toFixed(2)}</Table.Td>
+                                        </Table.Tr>
+                                        <Table.Tr>
+                                            <Table.Td fw={700}>Efectivo físico contado</Table.Td>
+                                            <Table.Td style={{ textAlign: 'right', fontWeight: 800, color: '#EA580C' }}>${efectivoContado.toFixed(2)}</Table.Td>
+                                        </Table.Tr>
+                                        <Table.Tr>
+                                            <Table.Td fw={700}>Diferencia</Table.Td>
+                                            <Table.Td style={{ textAlign: 'right', fontWeight: 800, color: Math.abs(diferencia) < 0.01 ? '#2B8A3E' : (diferencia > 0 ? '#2B8A3E' : '#C92A2A') }}>
+                                                {Math.abs(diferencia) < 0.01
+                                                    ? '$0.00 (Cuadrada)'
+                                                    : `${diferencia > 0 ? '+' : '-'}$${Math.abs(diferencia).toFixed(2)} (${diferencia > 0 ? 'Sobrante' : 'Faltante'})`}
+                                            </Table.Td>
+                                        </Table.Tr>
+                                    </Table.Tbody>
+                                </Table>
+                            </Paper>
 
-                            {/* Card 2: Conteo final de efectivo */}
-                            <SectionCard
-                                icon={<IconCash size={22} stroke={1.8} />}
-                                iconBg="#EBFBEE"
-                                iconColor="#2B8A3E"
-                                title="Conteo final de efectivo"
-                                subtitle="Efectivo físico reportado en el arqueo"
-                                rightAmount={`$${efectivoContado.toFixed(2)}`}
-                                rightAmountColor="#2B8A3E"
-                                collapsible={true}
-                                defaultOpen={true}
-                            >
-                                {desgloseFin && Object.values(desgloseFin).some((v) => Number(v) > 0) ? (
-                                    <Table withTableBorder withColumnBorders style={{ fontSize: 13 }}>
-                                        <Table.Thead>
-                                            <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
-                                                <Table.Th>Denominación</Table.Th>
-                                                <Table.Th style={{ textAlign: 'center', width: 100 }}>Cantidad</Table.Th>
-                                                <Table.Th style={{ textAlign: 'right', width: 120 }}>Subtotal</Table.Th>
-                                            </Table.Tr>
-                                        </Table.Thead>
+                            {/* Bloque 2: Ventas y cobros por método */}
+                            <Paper p="md" radius="md" withBorder>
+                                <Group justify="space-between" mb="xs">
+                                    <Text fw={700} size="sm" c="#1E293B">Ventas por método de pago</Text>
+                                    {!esCorteSinDatosVentas && (
+                                        <Text fw={800} size="sm" c="#FF6A00">Total: ${totalCobradoDia.toFixed(2)}</Text>
+                                    )}
+                                </Group>
+
+                                {esCorteSinDatosVentas ? (
+                                    <Text size="xs" c="dimmed">Métricas detalladas no disponibles para este corte histórico.</Text>
+                                ) : (
+                                    <Table withRowBorders verticalSpacing="xs">
                                         <Table.Tbody>
-                                            {DENOMINACIONES.map((d) => {
-                                                const cant = Number(desgloseFin[d.valor] ?? 0);
-                                                if (cant === 0) return null;
-                                                return (
-                                                    <Table.Tr key={d.valor}>
-                                                        <Table.Td fw={600}>{d.label}</Table.Td>
-                                                        <Table.Td style={{ textAlign: 'center' }}>{cant}</Table.Td>
-                                                        <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>
-                                                            ${(d.valor * cant).toFixed(2)}
-                                                        </Table.Td>
-                                                    </Table.Tr>
-                                                );
-                                            })}
+                                            <Table.Tr>
+                                                <Table.Td c="dimmed">Efectivo</Table.Td>
+                                                <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>${totalVentasEfectivo.toFixed(2)}</Table.Td>
+                                            </Table.Tr>
+                                            <Table.Tr>
+                                                <Table.Td c="dimmed">Tarjeta</Table.Td>
+                                                <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>${totalVentasTarjeta.toFixed(2)}</Table.Td>
+                                            </Table.Tr>
+                                            <Table.Tr>
+                                                <Table.Td c="dimmed">Transferencia</Table.Td>
+                                                <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>${totalVentasTransferencia.toFixed(2)}</Table.Td>
+                                            </Table.Tr>
+                                            <Table.Tr>
+                                                <Table.Td c="dimmed">Mercado Pago</Table.Td>
+                                                <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>${totalVentasMercadoPago.toFixed(2)}</Table.Td>
+                                            </Table.Tr>
+                                            {(totalVisitas > 0 || cantidadVisitas > 0) && (
+                                                <Table.Tr>
+                                                    <Table.Td c="dimmed">Visitas registradas ({cantidadVisitas})</Table.Td>
+                                                    <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>${totalVisitas.toFixed(2)}</Table.Td>
+                                                </Table.Tr>
+                                            )}
+                                            <Table.Tr>
+                                                <Table.Td fw={700}>Total cobrado</Table.Td>
+                                                <Table.Td style={{ textAlign: 'right', fontWeight: 800, color: '#1E293B' }}>${totalCobradoDia.toFixed(2)}</Table.Td>
+                                            </Table.Tr>
                                         </Table.Tbody>
                                     </Table>
-                                ) : (
-                                    <Text size="xs" c="dimmed" ta="center">Sin desglose capturado.</Text>
                                 )}
-                            </SectionCard>
 
-                            {/* Card 3: Balance teórico del turno */}
-                            <SectionCard
-                                icon={<IconScale size={22} stroke={1.8} />}
-                                iconBg="#FFF4EC"
-                                iconColor="#FF6A00"
-                                title="Balance teórico del turno"
-                                subtitle="Diferencia entre el efectivo esperado y el contado"
-                                rightAmount={`$${Math.abs(diferencia).toFixed(2)}`}
-                                rightAmountColor={Math.abs(diferencia) < 0.01 ? '#2B8A3E' : (diferencia > 0 ? '#2B8A3E' : '#FF6A00')}
-                                collapsible={true}
-                                defaultOpen={true}
-                            >
-                                <Stack gap={6}>
-                                    <Group justify="space-between">
-                                        <Text size="xs" c="dimmed">Fondo Inicial de Caja:</Text>
-                                        <Text fw={600} size="xs">${montoInicial.toFixed(2)}</Text>
-                                    </Group>
-                                    <Group justify="space-between">
-                                        <Text size="xs" c="dimmed">(+) Entradas registradas:</Text>
-                                        <Text fw={600} size="xs" c="green">+${totalEntradas.toFixed(2)}</Text>
-                                    </Group>
-                                    <Group justify="space-between">
-                                        <Text size="xs" c="dimmed">(-) Salidas autorizadas:</Text>
-                                        <Text fw={600} size="xs" c="red">-${totalSalidas.toFixed(2)}</Text>
-                                    </Group>
-                                    {totalVentasEfectivo > 0 && (
-                                        <Group justify="space-between">
-                                            <Text size="xs" c="dimmed">(+) Ventas en Efectivo:</Text>
-                                            <Text fw={600} size="xs" c="green">+${totalVentasEfectivo.toFixed(2)}</Text>
-                                        </Group>
-                                    )}
-                                    <Divider my={2} />
-                                    <Group justify="space-between">
-                                        <Text fw={700} size="xs">(=) Efectivo Teórico Esperado:</Text>
-                                        <Text fw={800} size="xs">${efectivoEsperado.toFixed(2)}</Text>
-                                    </Group>
-                                    <Group justify="space-between">
-                                        <Text fw={700} size="xs" c="#FF6A00">Efectivo Contado (Físico):</Text>
-                                        <Text fw={800} size="sm" c="#FF6A00">${efectivoContado.toFixed(2)}</Text>
-                                    </Group>
-                                    <Divider my={2} />
-                                    <Group justify="space-between">
-                                        <Text fw={700} size="xs" c={Math.abs(diferencia) < 0.01 ? 'green' : (diferencia > 0 ? 'green' : 'red')}>
-                                            {Math.abs(diferencia) < 0.01
-                                                ? 'Caja Cuadrada (Sin diferencia):'
-                                                : (diferencia > 0 ? 'Sobrante (+):' : 'Faltante (-):')}
-                                        </Text>
-                                        <Text fw={800} size="sm" c={Math.abs(diferencia) < 0.01 ? 'green' : (diferencia > 0 ? 'green' : 'red')}>
-                                            {diferencia > 0 ? '+' : ''}${diferencia.toFixed(2)}
-                                        </Text>
-                                    </Group>
-                                </Stack>
-                            </SectionCard>
+                                {totalVentasCanceladas > 0 && (
+                                    <Text size="xs" c="dimmed" mt="xs">
+                                        Ventas canceladas excluidas del total: ${totalVentasCanceladas.toFixed(2)}
+                                    </Text>
+                                )}
+                            </Paper>
 
-                            {/* Observaciones */}
-                            {corte.observaciones && (
+                            {corteActual.observaciones && (
                                 <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F8FAFC' }}>
-                                    <Text size="xs" c="dimmed" fw={600} mb={2}>Observaciones registradas:</Text>
-                                    <Text size="sm">{corte.observaciones}</Text>
+                                    <Text size="xs" c="dimmed" fw={600} mb={2}>Observaciones</Text>
+                                    <Text size="sm">{corteActual.observaciones}</Text>
                                 </Paper>
                             )}
                         </Stack>
                     </Tabs.Panel>
 
-                    {/* ── Tab: Efectivo (Resumen detallado de flujo) ── */}
-                    <Tabs.Panel value="efectivo">
-                        <Stack gap="md">
-                            <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="xs">
-                                <Paper p="xs" radius="md" withBorder>
-                                    <Text size="xs" c="dimmed" fw={600}>Fondo Inicial</Text>
-                                    <Text fw={800} size="md">${montoInicial.toFixed(2)}</Text>
-                                </Paper>
-                                <Paper p="xs" radius="md" withBorder>
-                                    <Text size="xs" c="dimmed" fw={600}>Entradas (+)</Text>
-                                    <Text fw={800} size="md" c="green">+${totalEntradas.toFixed(2)}</Text>
-                                </Paper>
-                                <Paper p="xs" radius="md" withBorder>
-                                    <Text size="xs" c="dimmed" fw={600}>Salidas (-)</Text>
-                                    <Text fw={800} size="md" c="red">-${totalSalidas.toFixed(2)}</Text>
-                                </Paper>
-                                {totalVentasEfectivo > 0 && (
-                                    <Paper p="xs" radius="md" withBorder>
-                                        <Text size="xs" c="dimmed" fw={600}>Ventas Ef. (+)</Text>
-                                        <Text fw={800} size="md" c="green">+${totalVentasEfectivo.toFixed(2)}</Text>
-                                    </Paper>
-                                )}
-                                <Paper p="xs" radius="md" withBorder>
-                                    <Text size="xs" c="dimmed" fw={600}>Ef. Esperado</Text>
-                                    <Text fw={800} size="md">${efectivoEsperado.toFixed(2)}</Text>
-                                </Paper>
-                                <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#FFF4EC', borderColor: '#FF6A00' }}>
-                                    <Text size="xs" c="dimmed" fw={600}>Ef. Contado</Text>
-                                    <Text fw={800} size="md" c="#FF6A00">${efectivoContado.toFixed(2)}</Text>
-                                </Paper>
-                            </SimpleGrid>
-
-                            <Paper p="sm" radius="md" withBorder style={{ backgroundColor: diferencia >= 0 ? '#F4FBF5' : '#FFF5F5' }}>
-                                <Group justify="space-between">
-                                    <Text fw={700} size="sm">Diferencia Neta de Arqueo:</Text>
-                                    <Text fw={800} size="lg" c={diferencia >= 0 ? 'green' : 'red'}>
-                                        {diferencia >= 0 ? '+' : ''}${diferencia.toFixed(2)}
-                                    </Text>
-                                </Group>
-                            </Paper>
-                        </Stack>
-                    </Tabs.Panel>
-
-                    {/* ── Tab: Billetes y Monedas (Comparativa Inicio vs Cierre) ── */}
-                    <Tabs.Panel value="billetes">
-                        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-                            {/* Billetes Inicio */}
-                            <Paper p="sm" radius="md" withBorder>
-                                <Group justify="space-between" mb="xs">
-                                    <Text fw={700} size="xs" c="blue" tt="uppercase">Billetes al Inicio</Text>
-                                    <Badge color="blue" variant="light" size="xs">${montoInicial.toFixed(2)}</Badge>
-                                </Group>
-                                <Table withTableBorder withColumnBorders style={{ fontSize: 12 }}>
-                                    <Table.Thead>
-                                        <Table.Tr>
-                                            <Table.Th>Denom.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'center' }}>Cant.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'right' }}>Subtotal</Table.Th>
-                                        </Table.Tr>
-                                    </Table.Thead>
-                                    <Table.Tbody>
-                                        {DENOMINACIONES.map((d) => {
-                                            const cant = Number(desgloseIni?.[d.valor] ?? 0);
-                                            return (
-                                                <Table.Tr key={d.valor}>
-                                                    <Table.Td fw={600}>{d.label}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'center' }}>{cant}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'right' }}>${(d.valor * cant).toFixed(2)}</Table.Td>
-                                                </Table.Tr>
-                                            );
-                                        })}
-                                    </Table.Tbody>
-                                </Table>
-                            </Paper>
-
-                            {/* Billetes Cierre */}
-                            <Paper p="sm" radius="md" withBorder>
-                                <Group justify="space-between" mb="xs">
-                                    <Text fw={700} size="xs" c="#FF6A00" tt="uppercase">Billetes al Cierre</Text>
-                                    <Badge color="orange" variant="light" size="xs">${efectivoContado.toFixed(2)}</Badge>
-                                </Group>
-                                <Table withTableBorder withColumnBorders style={{ fontSize: 12 }}>
-                                    <Table.Thead>
-                                        <Table.Tr>
-                                            <Table.Th>Denom.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'center' }}>Cant.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'right' }}>Subtotal</Table.Th>
-                                        </Table.Tr>
-                                    </Table.Thead>
-                                    <Table.Tbody>
-                                        {DENOMINACIONES.map((d) => {
-                                            const cant = Number(desgloseFin?.[d.valor] ?? 0);
-                                            return (
-                                                <Table.Tr key={d.valor}>
-                                                    <Table.Td fw={600}>{d.label}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'center' }}>{cant}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'right' }}>${(d.valor * cant).toFixed(2)}</Table.Td>
-                                                </Table.Tr>
-                                            );
-                                        })}
-                                    </Table.Tbody>
-                                </Table>
-                            </Paper>
-                        </SimpleGrid>
-                    </Tabs.Panel>
-
-                    {/* ── Tab: Movimientos Manuales del Turno ── */}
                     <Tabs.Panel value="movimientos">
                         <Stack gap="sm">
-                            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                                <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#F4FBF5' }}>
-                                    <Text size="xs" c="dimmed">Ingresos ({entradas.length})</Text>
-                                    <Text fw={800} size="sm" c="green">+${totalEntradas.toFixed(2)}</Text>
-                                </Paper>
-                                <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#FFF5F5' }}>
-                                    <Text size="xs" c="dimmed">Egresos ({salidas.length})</Text>
-                                    <Text fw={800} size="sm" c="red">-${totalSalidas.toFixed(2)}</Text>
-                                </Paper>
-                            </SimpleGrid>
+                            <Group justify="space-between" px={2}>
+                                <Text size="xs" c="green.8" fw={700}>Entradas: +${totalEntradasMovs.toFixed(2)}</Text>
+                                <Text size="xs" c="red.8" fw={700}>Salidas: -${totalSalidasMovs.toFixed(2)}</Text>
+                            </Group>
 
                             <Table striped highlightOnHover withTableBorder style={{ fontSize: 12 }}>
                                 <Table.Thead>
@@ -1055,25 +982,31 @@ function DrawerDetalleCorte({ corte, opened, onClose, onValidar, onDescargarPdf 
                                         <Table.Th>#</Table.Th>
                                         <Table.Th>Tipo</Table.Th>
                                         <Table.Th>Concepto</Table.Th>
+                                        <Table.Th>Método</Table.Th>
                                         <Table.Th>Hora</Table.Th>
                                         <Table.Th style={{ textAlign: 'right' }}>Monto</Table.Th>
                                     </Table.Tr>
                                 </Table.Thead>
                                 <Table.Tbody>
-                                    {movimientos.length > 0 ? (
-                                        movimientos.map((m, idx) => (
+                                    {movimientosLimpios.length > 0 ? (
+                                        movimientosLimpios.map((m, idx) => (
                                             <Table.Tr key={m.id}>
                                                 <Table.Td>{idx + 1}</Table.Td>
                                                 <Table.Td>
-                                                    <Badge color={m.tipo === 'ENTRADA' ? 'green' : 'red'} size="xs">
+                                                    <Badge color={m.tipo === 'ENTRADA' ? 'green' : 'red'} size="xs" variant="light">
                                                         {m.tipo}
                                                     </Badge>
                                                 </Table.Td>
-                                                <Table.Td>{m.concepto}</Table.Td>
+                                                <Table.Td>
+                                                    <Text size="xs">{m.concepto}</Text>
+                                                </Table.Td>
+                                                <Table.Td>
+                                                    <Text size="xs" c="dimmed">{obtenerEtiquetaMetodoPagoMovimiento(m)}</Text>
+                                                </Table.Td>
                                                 <Table.Td>
                                                     {(m.createdAt || m.created_at) ? new Date(m.createdAt || m.created_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }) : '—'}
                                                 </Table.Td>
-                                                <Table.Td style={{ textAlign: 'right' }} fw={700}>
+                                                <Table.Td style={{ textAlign: 'right' }}>
                                                     <Text size="xs" c={m.tipo === 'ENTRADA' ? 'green' : 'red'} fw={700}>
                                                         {m.tipo === 'ENTRADA' ? '+' : '-'}${Number(m.monto).toFixed(2)}
                                                     </Text>
@@ -1082,8 +1015,8 @@ function DrawerDetalleCorte({ corte, opened, onClose, onValidar, onDescargarPdf 
                                         ))
                                     ) : (
                                         <Table.Tr>
-                                            <Table.Td colSpan={5} style={{ textAlign: 'center', color: '#868e96' }}>
-                                                {cargando ? 'Cargando movimientos…' : 'No se registraron movimientos manuales.'}
+                                            <Table.Td colSpan={6} style={{ textAlign: 'center', color: '#868e96' }}>
+                                                {cargando ? 'Cargando movimientos…' : 'No se registraron movimientos.'}
                                             </Table.Td>
                                         </Table.Tr>
                                     )}
@@ -1121,7 +1054,7 @@ function DrawerDetalleCorte({ corte, opened, onClose, onValidar, onDescargarPdf 
                             radius="md"
                             leftSection={<IconShieldCheck size={16} />}
                             onClick={() => {
-                                onValidar(corte);
+                                onValidar(corteActual);
                                 onClose();
                             }}
                         >
@@ -1131,8 +1064,9 @@ function DrawerDetalleCorte({ corte, opened, onClose, onValidar, onDescargarPdf 
                     <Button
                         color="orange"
                         radius="md"
+                        disabled={!esValidado}
                         leftSection={<IconFileDownload size={16} />}
-                        onClick={() => onDescargarPdf(corte, false)}
+                        onClick={() => onDescargarPdf(corteActual, false)}
                     >
                         Descargar PDF
                     </Button>
@@ -1146,6 +1080,7 @@ function DrawerDetalleCorte({ corte, opened, onClose, onValidar, onDescargarPdf 
 export function CorteCaja() {
     const [corteSeleccionado, setCorteSeleccionado] = useState(null);
     const [drawerDetalleAbierto, setDrawerDetalleAbierto] = useState(false);
+    const reloadTablaRef = useRef(null);
 
     const mapRecordToForm = useMemo(() => (record) => ({
         aperturaCajaId: record.aperturaCaja?.id
@@ -1172,6 +1107,7 @@ export function CorteCaja() {
     const mapRecordToRow = (record) => {
         const diferencia = Number(record.diferencia ?? 0);
         const esValidado = record.estado === 'VALIDADO';
+        const esCorteSinDatosVentas = record.totalVentas === null || record.totalVentas === undefined;
 
         return {
             id:              record.id,
@@ -1190,6 +1126,13 @@ export function CorteCaja() {
             fondoInicial:    `$${Number(record.aperturaCaja?.montoInicial ?? 0).toFixed(2)}`,
             entradas:        `+$${Number(record.totalEntradas ?? 0).toFixed(2)}`,
             salidas:         `-$${Number(record.totalSalidas ?? 0).toFixed(2)}`,
+            ventas:          esCorteSinDatosVentas ? (
+                <Badge variant="subtle" color="gray" size="sm">No disponible</Badge>
+            ) : (
+                <Text fw={600} size="xs" c="#FF6A00">
+                    ${Number(record.totalVentas).toFixed(2)}
+                </Text>
+            ),
             efectivoContado: `$${Number(record.efectivoContado ?? 0).toFixed(2)}`,
             diferencia: (
                 <Text fw={700} c={diferencia >= 0 ? 'green' : 'red'}>
@@ -1206,9 +1149,20 @@ export function CorteCaja() {
 
     const handleDescargarPdf = async (corte, esReimpresion = false) => {
         if (!corte) return;
+        let corteEnriquecido = corte;
+        if (corte?.id && corte?.totalEntradasEfectivo === undefined) {
+            try {
+                const rDetalle = await api.corteCaja.obtenerPorId(corte.id);
+                if (rDetalle.responseFlag === 0 && rDetalle.data) {
+                    corteEnriquecido = rDetalle.data;
+                }
+            } catch {
+                corteEnriquecido = corte;
+            }
+        }
         let movs = [];
         let resumenApertura = null;
-        const aperturaId = corte?.aperturaCajaId ?? corte?.aperturaCaja?.id;
+        const aperturaId = corteEnriquecido?.aperturaCajaId ?? corteEnriquecido?.aperturaCaja?.id;
         if (aperturaId) {
             try {
                 const r = await api.movimientoCaja.obtenerPorApertura(aperturaId);
@@ -1226,10 +1180,10 @@ export function CorteCaja() {
 
         let desglose = null;
         try {
-            if (corte?.desgloseFin) {
-                desglose = typeof corte.desgloseFin === 'string'
-                    ? JSON.parse(corte.desgloseFin)
-                    : corte.desgloseFin;
+            if (corteEnriquecido?.desgloseFin) {
+                desglose = typeof corteEnriquecido.desgloseFin === 'string'
+                    ? JSON.parse(corteEnriquecido.desgloseFin)
+                    : corteEnriquecido.desgloseFin;
             }
         } catch {
             desglose = null;
@@ -1243,7 +1197,7 @@ export function CorteCaja() {
             configuraciones = [];
         }
 
-        generarPdfCorte(corte, movs, desglose, configuraciones, {
+        generarPdfCorte(corteEnriquecido, movs, desglose, configuraciones, {
             esReimpresion,
             totales: resumenApertura?.totales,
         });
@@ -1278,9 +1232,11 @@ export function CorteCaja() {
 
     const validateForm = async (form) => {
         const errors = {};
-        if (!form.aperturaCajaId) errors.aperturaCajaId = 'Selecciona una apertura de caja';
+        if (!form.aperturaCajaId) errors.aperturaCajaId = 'Selecciona una caja abierta';
         if (!form.empleadoId) errors.empleadoId = 'Selecciona un empleado';
-        if (form.efectivoContado === undefined || form.efectivoContado === null || Number(form.efectivoContado) < 0) {
+        if (form.efectivoContado === '' || form.efectivoContado === undefined || form.efectivoContado === null) {
+            errors.efectivoContado = 'Ingresa el efectivo físico contado en caja';
+        } else if (Number(form.efectivoContado) < 0) {
             errors.efectivoContado = 'El efectivo contado debe ser mayor o igual a 0';
         }
         if (Number(form.efectivoContado) > 200000) {
@@ -1295,29 +1251,20 @@ export function CorteCaja() {
                     const data = res.data;
                     const movPendientes = Number(data.movimientosPendientes ?? 0);
                     if (movPendientes > 0) {
-                        errors.aperturaCajaId = `No se puede realizar el corte: existen ${movPendientes} movimiento(s) pendientes de validar en este turno.`;
+                        errors.aperturaCajaId = `No se puede realizar el corte: existen ${movPendientes} movimiento(s) pendientes de validar.`;
                     }
 
                     const fondo = Number(data.montoInicial ?? data.apertura?.montoInicial ?? 0);
-                    const entradas = Number(data.totalEntradas ?? 0);
-                    const salidas = Number(data.totalSalidas ?? 0);
-                    const ventasEf = Number(data.totalVentasEfectivo ?? 0);
+                    const entradas = Number(data.totalEntradasEfectivo ?? data.totalVentasEfectivo ?? 0);
+                    const salidas = Number(data.totalSalidasEfectivo ?? 0);
                     const esperado = data.saldoDisponible !== undefined
                         ? Number(data.saldoDisponible)
-                        : (fondo + entradas - salidas + ventasEf);
+                        : fondo + entradas - salidas;
                     const contado = Number(form.efectivoContado || 0);
                     const diff = contado - esperado;
 
-                    // Si hay dinero teórico esperado en caja pero el usuario dejó el conteo en 0 sin contar
-                    if (esperado > 0 && contado === 0) {
-                        const tieneConteo = form.desgloseFin && Object.values(form.desgloseFin).some((v) => v !== '' && Number(v) > 0);
-                        if (!tieneConteo) {
-                            errors.efectivoContado = `Debe realizar el conteo físico de billetes y monedas. El saldo teórico esperado en caja es de $${esperado.toFixed(2)}.`;
-                        }
-                    }
-
                     // Justificación obligatoria si hay diferencia
-                    if (Math.abs(diff) > 0.01) {
+                    if (Math.abs(diff) >= 0.01) {
                         if (!form.observaciones || !form.observaciones.trim()) {
                             errors.observaciones = `Existe una diferencia de ${diff < 0 ? 'faltante' : 'sobrante'} ($${Math.abs(diff).toFixed(2)}). Debe ingresar obligatoriamente una justificación detallada en las observaciones.`;
                         }
@@ -1341,7 +1288,7 @@ export function CorteCaja() {
                 corte={corteSeleccionado}
                 opened={drawerDetalleAbierto}
                 onClose={() => setDrawerDetalleAbierto(false)}
-                onValidar={(corte) => handleValidar(corte, { reload: () => window.location.reload() })}
+                onValidar={(corte) => handleValidar(corte, { reload: () => reloadTablaRef.current?.() })}
                 onDescargarPdf={handleDescargarPdf}
             />
 
@@ -1369,6 +1316,9 @@ export function CorteCaja() {
                 permitirEliminar={false}
                 renderAccionesFila={(fila, recordOriginal, helpers = {}) => {
                     const reload = helpers?.reload;
+                    if (typeof reload === 'function') {
+                        reloadTablaRef.current = reload;
+                    }
                     const corte = recordOriginal ?? fila?._recordOriginal ?? fila;
                     const esValidado = corte?.estado === 'VALIDADO';
 

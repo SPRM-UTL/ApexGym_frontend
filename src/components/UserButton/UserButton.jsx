@@ -17,7 +17,7 @@ export function UserButton({ usuario }) {
     const rol = usuario?.roles?.[0]?.nombre || 'Sin rol asignado';
 
     return (
-        <>
+        <Group gap="xs" wrap="nowrap" className={classes.wrapper}>
             <UnstyledButton
                 className={classes.user}
                 aria-label="Información del usuario actual"
@@ -51,7 +51,7 @@ export function UserButton({ usuario }) {
                 onClose={close}
                 usuario={usuario}
             />
-        </>
+        </Group>
     );
 }
 

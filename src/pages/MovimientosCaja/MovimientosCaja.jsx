@@ -20,8 +20,6 @@ import {
     Paper,
     SimpleGrid,
     Stack,
-    Table,
-    Tabs,
     Text,
     Textarea,
     ThemeIcon,
@@ -32,13 +30,10 @@ import {
     IconAlertCircle,
     IconArrowLeft,
     IconArrowsExchange,
-    IconCalendar,
     IconCash,
     IconCheck,
-    IconCoins,
     IconEye,
     IconInfoCircle,
-    IconRefresh,
     IconShieldCheck,
     IconUser,
     IconWallet,
@@ -46,8 +41,31 @@ import {
 import { notifications } from '@mantine/notifications';
 import { api } from '../../scripts/services/api.js';
 import { CrudCatalogo } from '../../components/CrudCatalogo/CrudCatalogo.jsx';
-import { SectionCard } from '../../components/SectionCard/SectionCard.jsx';
-import { DENOMINACIONES, desglosarMonto, formatearFechaHora } from '../../scripts/cajaUtils.js';
+import { EncabezadoTabla } from '../../components/TablaRegistros/TablaRegistros.jsx';
+import { formatearFechaHora } from '../../scripts/cajaUtils.js';
+
+function SectionCard({ icon, title, rightAmount, rightAmountColor, children }) {
+    const IconComp = icon?.type ?? null;
+    return (
+        <Stack gap="sm">
+            <EncabezadoTabla
+                title={title}
+                icon={IconComp}
+                rightContent={rightAmount ? (
+                    <Badge
+                        variant="light"
+                        size="lg"
+                        radius="sm"
+                        style={rightAmountColor ? { color: rightAmountColor } : undefined}
+                    >
+                        {rightAmount}
+                    </Badge>
+                ) : undefined}
+            />
+            {children}
+        </Stack>
+    );
+}
 
 /* ─── Catálogo oficial de tipos de concepto por movimiento ────────────────── */
 const CATALOGO_CONCEPTOS = {
@@ -66,7 +84,6 @@ const CATALOGO_CONCEPTOS = {
         'Pago de servicios básicos (agua, luz, internet)',
         'Gasto menor / Caja chica',
         'Anticipo de sueldo / Viáticos',
-        'Devolución a cliente',
         'Otro concepto de retiro',
     ],
 };
@@ -79,9 +96,8 @@ const CAMPOS = [
         required: true,
         loadOptions: async () => {
             try {
-                const r = await api.aperturaCaja.obtenerTodos();
+                const r = await api.aperturaCaja.obtenerAbiertas();
                 return (r?.data ?? [])
-                    .filter((a) => a.estado === 'ABIERTA')
                     .map((a) => ({
                         value: String(a.id),
                         label: `#${a.id} — ${a.caja?.nombre ?? 'Caja'} — Fondo: $${Number(a.montoInicial).toFixed(2)}`,
@@ -137,46 +153,12 @@ const INICIAL = {
     tipo: 'ENTRADA',
     monto: '',
     concepto: '',
-    desglose: null,
     observaciones: '',
 };
-
-/**
- * Normaliza el objeto de desglose asegurando que todas las denominaciones
- * existan con valores numéricos limpios o cadena vacía, evitando undefined y NaN.
- */
-function normalizarDesglose(desglose) {
-    const init = {};
-    for (const d of DENOMINACIONES) {
-        if (desglose && typeof desglose === 'object' && desglose[d.valor] !== undefined && desglose[d.valor] !== null && desglose[d.valor] !== '') {
-            const num = Number(desglose[d.valor]);
-            init[d.valor] = isNaN(num) ? '' : num;
-        } else {
-            init[d.valor] = '';
-        }
-    }
-    return init;
-}
 
 /* ─── Formulario de Registro (Drawer con SectionCards) ───────────────────── */
 function MovimientoForm({ form, errors, onChange, fieldOptions }) {
     const [resumen, setResumen] = useState(null);
-
-    // Conteo de billetes normalizado
-    const [conteoBilletes, setConteoBilletes] = useState(() => normalizarDesglose(form.desglose));
-
-    // Mantener conteo en sincronía si cambia externamente form.desglose
-    useEffect(() => {
-        setConteoBilletes(normalizarDesglose(form.desglose));
-    }, [form.desglose]);
-
-    // Función segura para obtener la cantidad numérica de una denominación
-    const obtenerCantidad = (val) => {
-        const raw = conteoBilletes?.[val];
-        if (raw === '' || raw === null || raw === undefined) return 0;
-        const n = Number(raw);
-        return isNaN(n) ? 0 : n;
-    };
 
     useEffect(() => {
         if (!form.aperturaCajaId) {
@@ -206,88 +188,6 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
     const montoUsuario = Number(form.monto || 0);
     const superaSaldo = esSalida && saldoDisponible !== null && montoUsuario > saldoDisponible;
 
-    // Totales calculados del desglose
-    const { totalDesglose, totalBilletes, totalMonedas } = useMemo(() => {
-        let total = 0;
-        let billetes = 0;
-        let monedas = 0;
-        for (const d of DENOMINACIONES) {
-            const raw = conteoBilletes?.[d.valor];
-            const cant = (raw === '' || raw === null || raw === undefined || isNaN(Number(raw))) ? 0 : Number(raw);
-            const sub = d.valor * cant;
-            total += sub;
-            if (d.tipo === 'billete') billetes += sub;
-            else monedas += sub;
-        }
-        return {
-            totalDesglose: Math.round(total * 100) / 100,
-            totalBilletes: Math.round(billetes * 100) / 100,
-            totalMonedas: Math.round(monedas * 100) / 100,
-        };
-    }, [conteoBilletes]);
-
-    const desgloseExcedeMonto = montoUsuario > 0 && totalDesglose > montoUsuario;
-
-    // Calcula el subtotal de todas las demás denominaciones excepto la indicada
-    const calcularTotalOtras = (valorActual) => {
-        let sum = 0;
-        for (const item of DENOMINACIONES) {
-            if (item.valor !== valorActual) {
-                sum += item.valor * obtenerCantidad(item.valor);
-            }
-        }
-        return Math.round(sum * 100) / 100;
-    };
-
-    // Calcula la cantidad máxima permitida para una denominación específica según el monto ingresado
-    const maxCantidadPermitida = (valor) => {
-        if (!montoUsuario || montoUsuario <= 0 || isNaN(montoUsuario)) return 500;
-        const totalOtras = calcularTotalOtras(valor);
-        const restante = Math.max(0, Math.round((montoUsuario - totalOtras) * 100) / 100);
-        return Math.floor(restante / valor);
-    };
-
-    // Manejar cambio en conteo de denominaciones
-    const actualizarDenominacion = (valor, cantidad) => {
-        let cant = 0;
-        if (cantidad !== '' && cantidad !== null && cantidad !== undefined && !isNaN(Number(cantidad))) {
-            cant = Math.max(0, Math.floor(Number(cantidad)));
-        }
-
-        // Si el usuario ingresó una cantidad en Monto, los billetes/monedas NO deben superar ese monto
-        if (montoUsuario > 0) {
-            const maxPermitido = maxCantidadPermitida(valor);
-            cant = Math.min(cant, maxPermitido);
-        } else {
-            cant = Math.min(cant, 500);
-        }
-
-        const valToStore = (cantidad === '' || cantidad === null || cantidad === undefined) ? '' : cant;
-        const nuevoConteo = { ...conteoBilletes, [valor]: valToStore };
-        setConteoBilletes(nuevoConteo);
-
-        let total = 0;
-        for (const d of DENOMINACIONES) {
-            const raw = nuevoConteo[d.valor];
-            const c = (raw === '' || raw === null || raw === undefined) ? 0 : Number(raw) || 0;
-            total += d.valor * c;
-        }
-        total = Math.round(total * 100) / 100;
-
-        onChange('desglose', nuevoConteo);
-
-        // Si el usuario NO había ingresado un monto previamente, el desglose llena el monto automáticamente.
-        if (montoUsuario <= 0 && (total > 0 || Object.values(nuevoConteo).some((v) => v !== '' && Number(v) > 0))) {
-            onChange('monto', total);
-        }
-    };
-
-    const limpiarDesglose = () => {
-        const init = normalizarDesglose(null);
-        setConteoBilletes(init);
-        onChange('desglose', null);
-    };
-
     const opcionesConceptos = (CATALOGO_CONCEPTOS[form.tipo] || CATALOGO_CONCEPTOS.ENTRADA).map((c) => ({
         value: c,
         label: c,
@@ -295,17 +195,11 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
 
     return (
         <Stack gap="md">
-            {/* ─── Card 1: Detalle del movimiento ─── */}
             <SectionCard
                 icon={<IconArrowsExchange size={22} stroke={1.8} />}
-                iconBg="#FFF4EC"
-                iconColor="#FF6A00"
                 title="Detalle del movimiento"
-                subtitle="Selecciona la apertura, empleado responsable, tipo de movimiento y monto."
-                collapsible={false}
             >
                 <Stack gap="sm">
-                    {/* Banner de Saldo Disponible en Tiempo Real */}
                     {resumen && (
                         <Paper
                             p="sm"
@@ -322,23 +216,22 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                                         <IconWallet size={18} />
                                     </ThemeIcon>
                                     <div>
-                                        <Text size="xs" c="dimmed">Saldo disponible actual en caja</Text>
+                                        <Text size="xs" c="dimmed">Efectivo disponible actual en caja</Text>
                                         <Text fw={700} size="md" c={superaSaldo ? 'red' : 'dark'}>
                                             ${saldoDisponible.toFixed(2)}
                                         </Text>
                                     </div>
                                 </Group>
                                 <Group gap="xs">
-                                    <Badge variant="outline" color="gray" size="sm">Fondo: ${Number(resumen.montoInicial).toFixed(2)}</Badge>
-                                    <Badge variant="outline" color="green" size="sm">Entradas: +${Number(resumen.totalEntradas).toFixed(2)}</Badge>
-                                    <Badge variant="outline" color="red" size="sm">Salidas: -${Number(resumen.totalSalidas).toFixed(2)}</Badge>
+                                    <Badge variant="outline" color="gray" size="sm">Fondo: ${Number(resumen.montoInicial ?? 0).toFixed(2)}</Badge>
+                                    <Badge variant="outline" color="green" size="sm">Entradas ef.: +${Number(resumen.totalEntradasEfectivo ?? resumen.totalEntradas ?? 0).toFixed(2)}</Badge>
+                                    <Badge variant="outline" color="red" size="sm">Salidas ef.: -${Number(resumen.totalSalidasEfectivo ?? resumen.totalSalidas ?? 0).toFixed(2)}</Badge>
                                 </Group>
                             </Group>
                         </Paper>
                     )}
 
                     <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md" verticalSpacing="xs">
-                        {/* Apertura de Caja */}
                         <NativeSelect
                             label="Apertura de Caja"
                             withAsterisk
@@ -351,7 +244,6 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                             onChange={(e) => onChange('aperturaCajaId', e.currentTarget.value)}
                         />
 
-                        {/* Empleado */}
                         <NativeSelect
                             label="Empleado"
                             withAsterisk
@@ -364,7 +256,6 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                             onChange={(e) => onChange('empleadoId', e.currentTarget.value)}
                         />
 
-                        {/* Tipo de Movimiento */}
                         <NativeSelect
                             label="Tipo de Movimiento"
                             withAsterisk
@@ -384,7 +275,6 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                             }}
                         />
 
-                        {/* Monto */}
                         <NumberInput
                             label="Monto"
                             withAsterisk
@@ -393,15 +283,13 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                             max={50000}
                             decimalScale={2}
                             clampBehavior="strict"
-                            placeholder="Ej. $500.00 (Máx. $50,000.00)"
-                            description="Límite máximo por movimiento: $50,000.00"
+                            placeholder="Ej. 500.00 (Máx. $50,000.00)"
+                            description="Monto total en efectivo del movimiento"
                             value={form.monto ?? ''}
                             error={
                                 superaSaldo
-                                    ? `Supera el saldo disponible ($${saldoDisponible.toFixed(2)})`
-                                    : (desgloseExcedeMonto
-                                        ? `El total de billetes/monedas ($${totalDesglose.toFixed(2)}) supera este monto`
-                                        : errors.monto)
+                                    ? `Supera el efectivo disponible ($${saldoDisponible.toFixed(2)})`
+                                    : errors.monto
                             }
                             size="md"
                             radius="md"
@@ -409,7 +297,6 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                             onChange={(v) => onChange('monto', v)}
                         />
 
-                        {/* Alerta de exceso de retiro */}
                         {superaSaldo && (
                             <Alert
                                 icon={<IconAlertCircle size={16} />}
@@ -418,11 +305,10 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                                 radius="md"
                                 style={{ gridColumn: '1 / -1' }}
                             >
-                                No puedes retirar más dinero del que realmente hay en la caja. El saldo disponible es de <b>${saldoDisponible.toFixed(2)}</b>.
+                                No puedes retirar más efectivo del disponible en caja. El saldo actual es de <b>${saldoDisponible.toFixed(2)}</b>.
                             </Alert>
                         )}
 
-                        {/* Concepto */}
                         <NativeSelect
                             label="Concepto"
                             withAsterisk
@@ -442,7 +328,6 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                             onChange={(e) => onChange('concepto', e.currentTarget.value)}
                         />
 
-                        {/* Observaciones */}
                         <Textarea
                             label="Observaciones"
                             placeholder="Observaciones adicionales del movimiento"
@@ -460,166 +345,6 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                 </Stack>
             </SectionCard>
 
-            {/* ─── Card 2: Billetes y monedas de Ingreso / Egreso ─── */}
-            <SectionCard
-                icon={<IconCash size={22} stroke={1.8} />}
-                iconBg="#FFF4EC"
-                iconColor="#FF6A00"
-                title={`Billetes y monedas de ${esSalida ? 'egreso' : 'ingreso'}`}
-                subtitle="Desglose por denominación de billetes y monedas para este movimiento"
-                rightAmount={`$${totalDesglose.toFixed(2)}`}
-                rightAmountColor="#FF6A00"
-                collapsible={true}
-                defaultOpen={true}
-            >
-                <Stack gap="sm">
-                    <Group justify="space-between" mb="xs" wrap="wrap" gap="xs">
-                        <Text size="xs" c="dimmed">
-                            {montoUsuario > 0
-                                ? `Desglose de efectivo para el monto de $${montoUsuario.toFixed(2)}. La suma no puede superar el monto.`
-                                : 'Captura la cantidad de billetes y monedas que componen este movimiento.'}
-                        </Text>
-                        <Badge
-                            color={
-                                desgloseExcedeMonto
-                                    ? 'red'
-                                    : montoUsuario > 0 && totalDesglose === montoUsuario
-                                    ? 'green'
-                                    : 'orange'
-                            }
-                            variant="light"
-                            size="md"
-                        >
-                            Total Desglose: ${totalDesglose.toFixed(2)}
-                            {montoUsuario > 0 && ` / $${montoUsuario.toFixed(2)}`}
-                        </Badge>
-                    </Group>
-
-                    {desgloseExcedeMonto && (
-                        <Alert
-                            icon={<IconAlertCircle size={15} />}
-                            title="Desglose excede el monto ingresado"
-                            color="red"
-                            variant="light"
-                            radius="sm"
-                            p="xs"
-                        >
-                            <Text size="xs">
-                                El desglose (${totalDesglose.toFixed(2)}) supera el monto establecido (${montoUsuario.toFixed(2)}). Reduce las cantidades de billetes o limpia el desglose.
-                            </Text>
-                        </Alert>
-                    )}
-
-                    <Table withTableBorder withColumnBorders style={{ fontSize: 13 }}>
-                        <Table.Thead>
-                            <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
-                                <Table.Th>Denominación</Table.Th>
-                                <Table.Th style={{ width: 120, textAlign: 'center' }}>Cantidad</Table.Th>
-                                <Table.Th style={{ textAlign: 'right', width: 140 }}>Subtotal</Table.Th>
-                            </Table.Tr>
-                        </Table.Thead>
-                        <Table.Tbody>
-                            {DENOMINACIONES.map((d) => {
-                                const cantNum = obtenerCantidad(d.valor);
-                                const cantStr = (conteoBilletes?.[d.valor] === '' || conteoBilletes?.[d.valor] === undefined) ? '' : cantNum;
-                                const subtotal = d.valor * cantNum;
-                                const maxPerm = maxCantidadPermitida(d.valor);
-                                const noPermiteMas = montoUsuario > 0 && maxPerm <= 0 && cantNum === 0;
-
-                                return (
-                                    <Table.Tr
-                                        key={d.valor}
-                                        style={{
-                                            backgroundColor: subtotal > 0 ? '#fff9f4' : undefined,
-                                            opacity: noPermiteMas ? 0.6 : 1,
-                                        }}
-                                    >
-                                        <Table.Td fw={600} style={{ color: '#1E293B' }}>
-                                            <Group gap={6} wrap="nowrap">
-                                                <span>{d.label}</span>
-                                                {montoUsuario > 0 && (
-                                                    <Badge
-                                                        size="xs"
-                                                        variant="subtle"
-                                                        color={maxPerm > 0 || cantNum > 0 ? 'gray' : 'red'}
-                                                        style={{ fontSize: 10 }}
-                                                    >
-                                                        Máx: {maxPerm}
-                                                    </Badge>
-                                                )}
-                                            </Group>
-                                        </Table.Td>
-                                        <Table.Td style={{ padding: 4 }}>
-                                            <NumberInput
-                                                size="xs"
-                                                min={0}
-                                                max={montoUsuario > 0 ? maxPerm : 500}
-                                                clampBehavior="strict"
-                                                allowDecimal={false}
-                                                placeholder="0"
-                                                value={cantStr}
-                                                disabled={noPermiteMas}
-                                                onChange={(v) => actualizarDenominacion(d.valor, v)}
-                                                styles={{ input: { textAlign: 'center', fontWeight: 600 } }}
-                                            />
-                                        </Table.Td>
-                                        <Table.Td style={{ textAlign: 'right', fontWeight: subtotal > 0 ? 700 : 400 }}>
-                                            ${subtotal.toFixed(2)}
-                                        </Table.Td>
-                                    </Table.Tr>
-                                );
-                            })}
-                        </Table.Tbody>
-                    </Table>
-
-                    <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#FFF4EC', borderColor: '#FFD8A8' }}>
-                        <Group justify="space-between" align="center">
-                            <Text fw={700} size="xs" c="#FF6A00">TOTAL DESGLOSE ({esSalida ? 'EGRESO' : 'INGRESO'}):</Text>
-                            <Text fw={800} size="md" c="#FF6A00">${totalDesglose.toFixed(2)}</Text>
-                        </Group>
-                    </Paper>
-                </Stack>
-            </SectionCard>
-
-            {/* ─── Card 3: Resumen del Desglose ─── */}
-            <SectionCard
-                icon={<IconCoins size={22} stroke={1.8} />}
-                iconBg="#E7F5FF"
-                iconColor="#1C7ED6"
-                title="Resumen del Desglose"
-                subtitle="Composición del efectivo registrado para este movimiento"
-                rightAmount={`$${totalDesglose.toFixed(2)}`}
-                rightAmountColor="#1C7ED6"
-                collapsible={true}
-                defaultOpen={true}
-            >
-                <Stack gap="xs">
-                    <Group justify="space-between">
-                        <Text size="xs" c="dimmed">Total en Billetes:</Text>
-                        <Text fw={700} size="xs">${totalBilletes.toFixed(2)}</Text>
-                    </Group>
-                    <Group justify="space-between">
-                        <Text size="xs" c="dimmed">Total en Monedas:</Text>
-                        <Text fw={700} size="xs">${totalMonedas.toFixed(2)}</Text>
-                    </Group>
-                    {totalDesglose > 0 && (
-                        <Group justify="flex-end" mt="xs">
-                            <Button
-                                variant="light"
-                                color="red"
-                                size="xs"
-                                radius="md"
-                                leftSection={<IconRefresh size={14} />}
-                                onClick={limpiarDesglose}
-                            >
-                                Limpiar desglose
-                            </Button>
-                        </Group>
-                    )}
-                </Stack>
-            </SectionCard>
-
-            {/* Aviso informativo de inmutabilidad */}
             <Alert
                 icon={<IconInfoCircle size={18} />}
                 color="blue"
@@ -627,11 +352,10 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
                 radius="md"
             >
                 <Text size="xs">
-                    <b>Nota de control contable:</b> Una vez registrado el movimiento no se podrá editar ni eliminar. En caso de haberse equivocado, deberás abrir otro movimiento y corregir ese movimiento en ese nuevo.
+                    <b>Nota de control contable:</b> Una vez registrado el movimiento no se podrá editar ni eliminar. En caso de error, registra un nuevo movimiento de ajuste especificando el motivo en observaciones.
                 </Text>
             </Alert>
 
-            {/* Banner de errores si los hay */}
             {Object.keys(errors).length > 0 && Object.values(errors).some(Boolean) && (
                 <Alert
                     icon={<IconAlertCircle size={18} />}
@@ -655,7 +379,43 @@ function MovimientoForm({ form, errors, onChange, fieldOptions }) {
     );
 }
 
-/* ─── Drawer para Detalle de Movimiento de Caja (Idéntico a Apertura y Corte) ─── */
+const ETIQUETAS_ORIGEN = {
+    COBRO_VENTA: 'Cobro de venta',
+    VISITA: 'Cobro de visita',
+    DEVOLUCION: 'Devolución',
+    MANUAL: 'Movimiento manual',
+};
+
+function formatearMetodoPagoMovimiento(movimiento) {
+    if (!movimiento) return '—';
+    const nombreVenta = movimiento.venta?.metodoPago?.nombre;
+    if (nombreVenta) return nombreVenta;
+    const nombreDev = movimiento.devolucion?.metodoPago?.nombre;
+    if (nombreDev) return nombreDev;
+    const metodoVisita = String(movimiento.visita?.metodoPago || '').trim().toUpperCase();
+    if (metodoVisita === 'EFECTIVO') return 'Efectivo';
+    if (metodoVisita === 'TARJETA') return 'Tarjeta';
+    if (metodoVisita === 'TRANSFERENCIA') return 'Transferencia';
+    const proveedor = String(movimiento.transaccionPago?.proveedor || '').trim().toUpperCase();
+    if (proveedor === 'EFECTIVO') return 'Efectivo';
+    if (proveedor === 'TERMINAL_MANUAL' || proveedor === 'TARJETA') return 'Tarjeta';
+    if (proveedor === 'TRANSFERENCIA') return 'Transferencia';
+    if (proveedor === 'MERCADO_PAGO') return 'Mercado Pago';
+    if (movimiento.afectaEfectivo === false) return 'Cobro digital';
+    return 'Efectivo';
+}
+
+function limpiarObservacionesMovimiento(observaciones) {
+    if (!observaciones) return '';
+    return String(observaciones)
+        .split('|')
+        .map((parte) => parte.trim())
+        .filter((parte) => parte && !/^m[ée]todo\s*:\s*(efectivo|tarjeta|transferencia|mercado\s*pago)$/i.test(parte))
+        .join(' · ')
+        .trim();
+}
+
+/* ─── Drawer para Detalle de Movimiento de Caja ───────────────────────────── */
 function DrawerDetalleMovimiento({ movimiento, opened, onClose, onValidar }) {
     const montoTotal = Number(movimiento?.monto ?? 0);
     const esEntrada = movimiento?.tipo === 'ENTRADA';
@@ -663,257 +423,144 @@ function DrawerDetalleMovimiento({ movimiento, opened, onClose, onValidar }) {
     const cajaAbierta = movimiento?.aperturaCaja?.estado === 'ABIERTA';
     const puedeValidar = !esValidado && cajaAbierta;
 
-    const desglose = useMemo(() => {
-        if (!movimiento?.desglose) return null;
-        try {
-            return typeof movimiento.desglose === 'string'
-                ? JSON.parse(movimiento.desglose)
-                : movimiento.desglose;
-        } catch {
-            return null;
-        }
-    }, [movimiento?.desglose]);
-
-    // Totales calculados del desglose (con fallback automático para movimientos sin desglose previo)
-    const desgloseFinal = useMemo(() => {
-        if (desglose && typeof desglose === 'object' && Object.values(desglose).some((v) => Number(v) > 0)) {
-            return desglose;
-        }
-        return desglosarMonto(montoTotal);
-    }, [desglose, montoTotal]);
-
     if (!movimiento) return null;
 
-    let totalBilletes = 0;
-    let totalMonedas = 0;
-    let totalPiezas = 0;
-    for (const d of DENOMINACIONES) {
-        const cant = Number(desgloseFinal[d.valor] ?? 0);
-        const sub = d.valor * cant;
-        totalPiezas += cant;
-        if (d.tipo === 'billete') totalBilletes += sub;
-        else totalMonedas += sub;
+    const origenEtiqueta = ETIQUETAS_ORIGEN[movimiento.origen] ?? movimiento.origen ?? 'Movimiento manual';
+    const metodoPagoEtiqueta = formatearMetodoPagoMovimiento(movimiento);
+    const empleadoNombre = movimiento.empleado
+        ? `${movimiento.empleado.nombre} ${movimiento.empleado.apellidoPaterno || ''}`.trim()
+        : '—';
+    const aperturaTexto = movimiento.aperturaCaja
+        ? `${movimiento.aperturaCaja.caja?.nombre ?? 'Caja'} · Apertura #${movimiento.aperturaCaja.id}`
+        : '—';
+
+    let referenciaTexto = null;
+    if (movimiento.venta) {
+        referenciaTexto = `Venta folio #${movimiento.venta.folioVentaId ?? movimiento.venta.id}`;
+    } else if (movimiento.devolucionId != null) {
+        referenciaTexto = `Devolución #${movimiento.devolucionId}`;
     }
+
+    const voucherTexto = movimiento.transaccionPago?.folioVoucher || null;
+    const observacionesLimpias = limpiarObservacionesMovimiento(movimiento.observaciones);
+    const montoFormateado = `${esEntrada ? '+' : '-'}$${montoTotal.toLocaleString('es-MX', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+
+    const filasDetalle = [
+        { label: 'Fecha y hora', value: formatearFechaHora(movimiento.createdAt) },
+        { label: 'Caja', value: aperturaTexto },
+        { label: 'Registrado por', value: empleadoNombre },
+        { label: 'Origen', value: origenEtiqueta },
+        { label: 'Método de pago', value: metodoPagoEtiqueta },
+        ...(referenciaTexto ? [{ label: 'Referencia', value: referenciaTexto }] : []),
+        ...(voucherTexto ? [{ label: 'Voucher / Folio', value: voucherTexto }] : []),
+    ];
 
     return (
         <Drawer
             opened={opened}
             onClose={onClose}
             position="right"
-            size={740}
+            size={520}
             zIndex={999999}
             title={
                 <Group gap="sm">
-                    <ThemeIcon size={38} radius="md" variant="light" color="orange" style={{ backgroundColor: '#FFF4EC', color: '#FF6A00' }}>
-                        <IconArrowsExchange size={22} stroke={1.8} />
+                    <ThemeIcon size={36} radius="md" variant="light" color="gray">
+                        <IconArrowsExchange size={20} stroke={1.8} />
                     </ThemeIcon>
                     <div>
-                        <Title order={4} fw={700} c="#1E293B">Detalle de Movimiento de Caja #{movimiento.id}</Title>
-                        <Text size="xs" c="dimmed">Información completa de la transacción y desglose de efectivo</Text>
+                        <Title order={4} fw={700} c="#1E293B">Movimiento #{movimiento.id}</Title>
+                        <Text size="xs" c="dimmed">{origenEtiqueta}</Text>
                     </div>
                 </Group>
             }
             styles={{
-                header: { borderBottom: '1px solid #E2E8F0', paddingBottom: 16, marginBottom: 0 },
-                body: { display: 'flex', flexDirection: 'column', padding: '16px 20px', minHeight: 'calc(100vh - 80px)' },
+                header: { borderBottom: '1px solid #E2E8F0', paddingBottom: 14, marginBottom: 0 },
+                body: { display: 'flex', flexDirection: 'column', padding: '18px 20px', minHeight: 'calc(100vh - 80px)' },
             }}
         >
             <div style={{ flex: 1, paddingBottom: 16 }}>
-                {/* Header chips */}
-                <Group gap="xs" wrap="wrap" mb="md">
-                    <Badge variant="light" color="gray" leftSection={<IconCalendar size={13} />} size="md" radius="sm">
-                        Fecha: {formatearFechaHora(movimiento.createdAt)}
-                    </Badge>
-                    <Badge variant="light" color="gray" leftSection={<IconUser size={13} />} size="md" radius="sm">
-                        Empleado: {movimiento.empleado ? `${movimiento.empleado.nombre} ${movimiento.empleado.apellidoPaterno}` : '—'}
-                    </Badge>
-                    <Badge variant="light" color="gray" leftSection={<IconCash size={13} />} size="md" radius="sm">
-                        Apertura: {movimiento.aperturaCaja ? `${movimiento.aperturaCaja.caja?.nombre ?? 'Caja'} — ${formatearFechaHora(movimiento.aperturaCaja.fechaApertura)}` : '—'}
-                    </Badge>
-                    <Badge color={esEntrada ? 'green' : 'red'} variant="light" size="md" radius="sm">
-                        {movimiento.tipo ?? '—'}
-                    </Badge>
-                    <Badge color={esValidado ? 'green' : 'yellow'} variant="light" size="md" radius="sm">
-                        {movimiento.estado ?? 'PENDIENTE'}
-                    </Badge>
-                </Group>
-
-                {/* Tabs de navegación */}
-                <Tabs defaultValue="resumen" color="orange">
-                    <Tabs.List mb="md">
-                        <Tabs.Tab value="resumen">Resumen</Tabs.Tab>
-                        <Tabs.Tab value="billetes">Billetes y Monedas</Tabs.Tab>
-                    </Tabs.List>
-
-                    {/* ─── Tab: Resumen ─── */}
-                    <Tabs.Panel value="resumen">
-                        <Stack gap="md">
-                            {/* Card 1: Monto y Concepto */}
-                            <SectionCard
-                                icon={<IconArrowsExchange size={22} stroke={1.8} />}
-                                iconBg={esEntrada ? '#EBFBEE' : '#FFF5F5'}
-                                iconColor={esEntrada ? '#2B8A3E' : '#E03131'}
-                                title={movimiento.concepto ?? 'Concepto no especificado'}
-                                subtitle={`Movimiento de ${esEntrada ? 'ingreso' : 'egreso'} registrado`}
-                                rightAmount={`${esEntrada ? '+' : '-'}$${montoTotal.toFixed(2)}`}
-                                rightAmountColor={esEntrada ? '#2B8A3E' : '#E03131'}
-                                collapsible={false}
-                            />
-
-                            {/* Card 2: Conteo de efectivo registrado */}
-                            <SectionCard
-                                icon={<IconCash size={22} stroke={1.8} />}
-                                iconBg="#FFF4EC"
-                                iconColor="#FF6A00"
-                                title={`Conteo de efectivo (${esEntrada ? 'ingreso' : 'egreso'})`}
-                                subtitle="Desglose físico registrado en este movimiento"
-                                rightAmount={`$${montoTotal.toFixed(2)}`}
-                                rightAmountColor="#FF6A00"
-                                collapsible={true}
-                                defaultOpen={true}
-                            >
-                                <Table withTableBorder withColumnBorders style={{ fontSize: 13 }}>
-                                    <Table.Thead>
-                                        <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
-                                            <Table.Th>Denominación</Table.Th>
-                                            <Table.Th style={{ textAlign: 'center', width: 100 }}>Cantidad</Table.Th>
-                                            <Table.Th style={{ textAlign: 'right', width: 120 }}>Subtotal</Table.Th>
-                                        </Table.Tr>
-                                    </Table.Thead>
-                                    <Table.Tbody>
-                                        {DENOMINACIONES.map((d) => {
-                                            const cant = Number(desgloseFinal[d.valor] ?? 0);
-                                            if (cant === 0) return null;
-                                            return (
-                                                <Table.Tr key={d.valor}>
-                                                    <Table.Td fw={600}>{d.label}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'center' }}>{cant}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>
-                                                        ${(d.valor * cant).toFixed(2)}
-                                                    </Table.Td>
-                                                </Table.Tr>
-                                            );
-                                        })}
-                                    </Table.Tbody>
-                                </Table>
-                            </SectionCard>
-
-                            {/* Card 3: Resumen de Composición */}
-                            <SectionCard
-                                icon={<IconCoins size={22} stroke={1.8} />}
-                                iconBg="#E7F5FF"
-                                iconColor="#1C7ED6"
-                                title="Resumen del Movimiento"
-                                subtitle="Composición del efectivo y piezas físicas"
-                                collapsible={true}
-                                defaultOpen={true}
-                            >
-                                <Stack gap="xs">
-                                    <Group justify="space-between">
-                                        <Text size="xs" c="dimmed">Total en Billetes:</Text>
-                                        <Text fw={700} size="xs">${totalBilletes.toFixed(2)}</Text>
-                                    </Group>
-                                    <Divider my={2} />
-                                    <Group justify="space-between">
-                                        <Text size="xs" c="dimmed">Total en Monedas:</Text>
-                                        <Text fw={700} size="xs">${totalMonedas.toFixed(2)}</Text>
-                                    </Group>
-                                    <Divider my={2} />
-                                    <Group justify="space-between">
-                                        <Text size="xs" c="dimmed">Piezas físicas totales:</Text>
-                                        <Text fw={700} size="xs">{totalPiezas} piezas</Text>
-                                    </Group>
-                                </Stack>
-                            </SectionCard>
-
-                            {/* Observaciones registradas */}
-                            {movimiento.observaciones && (
-                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F8FAFC' }}>
-                                    <Text size="xs" c="dimmed" fw={600} mb={2}>Observaciones registradas:</Text>
-                                    <Text size="sm">{movimiento.observaciones}</Text>
-                                </Paper>
-                            )}
-
-                            {/* Alerta de Auditoría */}
-                            <Alert
-                                icon={<IconInfoCircle size={18} />}
-                                color="blue"
-                                variant="light"
-                                radius="md"
-                            >
-                                <Text size="xs">
-                                    Por control de auditoría contable, los movimientos registrados no se pueden editar ni eliminar. <b>En caso de haberse equivocado, debes abrir otro movimiento</b> y corregir ese movimiento en ese nuevo registro especificando el motivo en las observaciones.
+                <Stack gap="md">
+                    <Paper
+                        p="md"
+                        radius="md"
+                        withBorder
+                        style={{
+                            backgroundColor: '#F8FAFC',
+                            borderColor: '#E2E8F0',
+                        }}
+                    >
+                        <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md">
+                            <Stack gap={6} style={{ minWidth: 0, flex: 1 }}>
+                                <Group gap={6}>
+                                    <Badge color={esEntrada ? 'green' : 'red'} variant="light" size="sm" radius="sm">
+                                        {movimiento.tipo ?? '—'}
+                                    </Badge>
+                                    <Badge color={esValidado ? 'teal' : 'yellow'} variant="light" size="sm" radius="sm">
+                                        {movimiento.estado ?? 'PENDIENTE'}
+                                    </Badge>
+                                </Group>
+                                <Text fw={650} size="md" c="#1E293B" style={{ lineHeight: 1.35 }}>
+                                    {movimiento.concepto ?? 'Concepto no especificado'}
                                 </Text>
-                            </Alert>
+                            </Stack>
+
+                            <Text
+                                fw={800}
+                                size="xl"
+                                c={esEntrada ? 'teal.8' : 'red.7'}
+                                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >
+                                {montoFormateado}
+                            </Text>
+                        </Group>
+                    </Paper>
+
+                    <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                        <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb="sm">
+                            Detalles de la operación
+                        </Text>
+                        <Stack gap={10}>
+                            {filasDetalle.map((fila, idx) => (
+                                <div key={fila.label}>
+                                    {idx > 0 && <Divider mb={10} color="#F1F5F9" />}
+                                    <Group justify="space-between" align="flex-start" gap="md" wrap="nowrap">
+                                        <Text size="sm" c="dimmed" style={{ flexShrink: 0 }}>
+                                            {fila.label}
+                                        </Text>
+                                        <Text size="sm" fw={600} c="#1E293B" ta="right">
+                                            {fila.value}
+                                        </Text>
+                                    </Group>
+                                </div>
+                            ))}
                         </Stack>
-                    </Tabs.Panel>
+                    </Paper>
 
-                    {/* ─── Tab: Billetes y Monedas ─── */}
-                    <Tabs.Panel value="billetes">
-                        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-                            {/* Billetes */}
-                            <Paper p="sm" radius="md" withBorder>
-                                <Group justify="space-between" mb="xs">
-                                    <Text fw={700} size="xs" c="blue" tt="uppercase">Billetes</Text>
-                                    <Badge color="blue" variant="light" size="xs">${totalBilletes.toFixed(2)}</Badge>
-                                </Group>
-                                <Table withTableBorder withColumnBorders style={{ fontSize: 12 }}>
-                                    <Table.Thead>
-                                        <Table.Tr>
-                                            <Table.Th>Denom.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'center' }}>Cant.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'right' }}>Subtotal</Table.Th>
-                                        </Table.Tr>
-                                    </Table.Thead>
-                                    <Table.Tbody>
-                                        {DENOMINACIONES.filter((d) => d.tipo === 'billete').map((d) => {
-                                            const cant = Number(desgloseFinal[d.valor] ?? 0);
-                                            return (
-                                                <Table.Tr key={d.valor}>
-                                                    <Table.Td fw={600}>{d.label}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'center' }}>{cant}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'right' }}>${(d.valor * cant).toFixed(2)}</Table.Td>
-                                                </Table.Tr>
-                                            );
-                                        })}
-                                    </Table.Tbody>
-                                </Table>
-                            </Paper>
+                    {observacionesLimpias && (
+                        <Paper p="md" radius="md" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>
+                            <Text size="xs" c="dimmed" fw={700} tt="uppercase" mb={4}>
+                                Observaciones
+                            </Text>
+                            <Text size="sm" c="#1E293B">{observacionesLimpias}</Text>
+                        </Paper>
+                    )}
 
-                            {/* Monedas */}
-                            <Paper p="sm" radius="md" withBorder>
-                                <Group justify="space-between" mb="xs">
-                                    <Text fw={700} size="xs" c="#FF6A00" tt="uppercase">Monedas</Text>
-                                    <Badge color="orange" variant="light" size="xs">${totalMonedas.toFixed(2)}</Badge>
-                                </Group>
-                                <Table withTableBorder withColumnBorders style={{ fontSize: 12 }}>
-                                    <Table.Thead>
-                                        <Table.Tr>
-                                            <Table.Th>Denom.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'center' }}>Cant.</Table.Th>
-                                            <Table.Th style={{ textAlign: 'right' }}>Subtotal</Table.Th>
-                                        </Table.Tr>
-                                    </Table.Thead>
-                                    <Table.Tbody>
-                                        {DENOMINACIONES.filter((d) => d.tipo === 'moneda').map((d) => {
-                                            const cant = Number(desgloseFinal[d.valor] ?? 0);
-                                            return (
-                                                <Table.Tr key={d.valor}>
-                                                    <Table.Td fw={600}>{d.label}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'center' }}>{cant}</Table.Td>
-                                                    <Table.Td style={{ textAlign: 'right' }}>${(d.valor * cant).toFixed(2)}</Table.Td>
-                                                </Table.Tr>
-                                            );
-                                        })}
-                                    </Table.Tbody>
-                                </Table>
-                            </Paper>
-                        </SimpleGrid>
-                    </Tabs.Panel>
-                </Tabs>
+                    <Alert
+                        icon={<IconInfoCircle size={16} />}
+                        color="gray"
+                        variant="light"
+                        radius="md"
+                    >
+                        <Text size="xs" c="dimmed">
+                            Por auditoría contable, los movimientos registrados no se editan ni eliminan. Para corregir un error, registra un movimiento de ajuste.
+                        </Text>
+                    </Alert>
+                </Stack>
             </div>
 
-            {/* Footer sticky del Drawer */}
             <Group
                 justify="space-between"
                 pt="md"
@@ -963,7 +610,6 @@ export function MovimientosCaja() {
     const [aperturasAbiertas, setAperturasAbiertas] = useState([]);
     const [aperturaSeleccionadaId, setAperturaSeleccionadaId] = useState(aperturaParam || '');
     const [resumenApertura, setResumenApertura] = useState(null);
-    const [cargandoResumen, setCargandoResumen] = useState(false);
 
     // Cargar sesiones de caja abiertas
     const cargarAperturas = async () => {
@@ -1001,7 +647,6 @@ export function MovimientosCaja() {
             return;
         }
         try {
-            setCargandoResumen(true);
             const resp = await api.movimientoCaja.obtenerResumenApertura(idApertura);
             if (resp.responseFlag === 0) {
                 setResumenApertura(resp.data);
@@ -1009,8 +654,6 @@ export function MovimientosCaja() {
         } catch (err) {
             console.error('Error cargando resumen de apertura:', err);
             setResumenApertura(null);
-        } finally {
-            setCargandoResumen(false);
         }
     };
 
@@ -1045,51 +688,7 @@ export function MovimientosCaja() {
     }, [aperturaSeleccionadaId]);
 
     const mapRecordToForm = useMemo(() => (record) => {
-        let desglose = null;
-        let obsLimpia = record.observaciones ? String(record.observaciones).trim() : '';
-
-        // 1. Obtener desglose de record.desglose si existe
-        if (record.desglose) {
-            try {
-                desglose = typeof record.desglose === 'string'
-                    ? JSON.parse(record.desglose)
-                    : record.desglose;
-            } catch {
-                desglose = null;
-            }
-        }
-
-        // 2. Si no venía en record.desglose o venía concatenado en observaciones
-        if (obsLimpia && obsLimpia.includes('Desglose: {')) {
-            const parts = obsLimpia.split(/\|\s*Desglose:\s*|Desglose:\s*/i);
-            if (parts[1] && !desglose) {
-                const match = parts[1].match(/^\{.*?\}/);
-                if (match) {
-                    try {
-                        desglose = JSON.parse(match[0]);
-                    } catch {
-                        desglose = null;
-                    }
-                }
-            }
-            obsLimpia = (parts[0]?.trim()) || '';
-        } else if (obsLimpia.startsWith('{') && obsLimpia.endsWith('}')) {
-            try {
-                const parsed = JSON.parse(obsLimpia);
-                if (parsed.desglose) {
-                    if (!desglose) desglose = parsed.desglose;
-                    obsLimpia = parsed.observaciones ?? '';
-                }
-            } catch {
-                desglose = null;
-            }
-        }
-
-        // Limpiar cualquier residuo de formato anterior o JSON entre llaves
-        obsLimpia = obsLimpia
-            .replace(/\s*\|\s*Desglose:\s*\{.*?\}\s*/gi, '')
-            .replace(/^Desglose:\s*\{.*?\}\s*/gi, '')
-            .trim();
+        const obsLimpia = record.observaciones ? String(record.observaciones).trim() : '';
 
         return {
             aperturaCajaId: record.aperturaCaja?.id
@@ -1101,28 +700,12 @@ export function MovimientosCaja() {
             tipo:          record.tipo          ?? 'ENTRADA',
             monto:         record.monto         ?? '',
             concepto:      record.concepto      ?? '',
-            desglose:      desglose             ?? null,
             observaciones: obsLimpia,
         };
     }, []);
 
     const mapFormToPayload = (form) => {
-        let obsFinal = form.observaciones ? String(form.observaciones).trim() : '';
-        obsFinal = obsFinal
-            .replace(/\s*\|\s*Desglose:\s*\{.*?\}\s*/gi, '')
-            .replace(/^Desglose:\s*\{.*?\}\s*/gi, '')
-            .trim();
-
-        const desgloseClean = {};
-        if (form.desglose && typeof form.desglose === 'object') {
-            for (const [k, v] of Object.entries(form.desglose)) {
-                if (v !== '' && v !== null && v !== undefined && Number(v) > 0) {
-                    desgloseClean[k] = Number(v);
-                }
-            }
-        }
-
-        const tieneDesglose = Object.keys(desgloseClean).length > 0;
+        const obsFinal = form.observaciones ? String(form.observaciones).trim() : '';
 
         return {
             aperturaCajaId: Number(form.aperturaCajaId),
@@ -1130,7 +713,6 @@ export function MovimientosCaja() {
             tipo:           form.tipo,
             monto:          Number(form.monto),
             concepto:       form.concepto,
-            desglose:       tieneDesglose ? desgloseClean : null,
             observaciones:  obsFinal || null,
         };
     };
@@ -1159,7 +741,16 @@ export function MovimientosCaja() {
                 </Badge>
             ),
             monto:    `$${Number(record.monto ?? 0).toFixed(2)}`,
-            concepto: record.concepto ?? '—',
+            concepto: (
+                <Group gap="xs" wrap="nowrap">
+                    <Text size="sm">{record.concepto ?? '—'}</Text>
+                    {record.devolucionId != null && (
+                        <Badge color="orange" variant="light" size="xs">
+                            Devolución #{record.devolucionId}
+                        </Badge>
+                    )}
+                </Group>
+            ),
             estado: (
                 <Badge color={esValidado ? 'green' : 'yellow'} variant="light">
                     {record.estado ?? 'PENDIENTE'}
@@ -1181,6 +772,7 @@ export function MovimientosCaja() {
                     icon: <IconShieldCheck size={18} />,
                 });
                 reload?.();
+                cargarResumen(aperturaSeleccionadaId);
             } else {
                 throw new Error(res.message);
             }
@@ -1202,19 +794,6 @@ export function MovimientosCaja() {
         if (!form.concepto?.trim()) errors.concepto = 'El concepto es requerido';
         if (form.concepto?.trim().length > 255) errors.concepto = 'El concepto no puede exceder 255 caracteres';
         if (form.observaciones?.trim().length > 500) errors.observaciones = 'Las observaciones no pueden exceder 500 caracteres';
-
-        // Validar que el desglose de efectivo no supere el monto ingresado
-        if (form.desglose && typeof form.desglose === 'object' && Number(form.monto) > 0) {
-            let totalDesglose = 0;
-            for (const d of DENOMINACIONES) {
-                const c = form.desglose[d.valor] === '' || form.desglose[d.valor] == null ? 0 : Number(form.desglose[d.valor]);
-                totalDesglose += d.valor * c;
-            }
-            totalDesglose = Math.round(totalDesglose * 100) / 100;
-            if (totalDesglose > Number(form.monto)) {
-                errors.monto = `El total de billetes y monedas ($${totalDesglose.toFixed(2)}) no puede superar el monto ingresado ($${Number(form.monto).toFixed(2)})`;
-            }
-        }
 
         // Validar saldo si es salida
         if (form.tipo === 'SALIDA' && form.aperturaCajaId && Number(form.monto) > 0) {
@@ -1244,119 +823,123 @@ export function MovimientosCaja() {
                     withBorder
                     style={{
                         backgroundColor: '#F8FAFC',
-                        borderColor: '#CBD5E1',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                        borderColor: '#E2E8F0',
                     }}
                 >
                     <Group justify="space-between" wrap="wrap" gap="sm">
                         <Group gap="sm">
-                            <ThemeIcon size={38} radius="md" color="teal" variant="light">
-                                <IconCash size={22} stroke={1.8} />
+                            <ThemeIcon size={36} radius="md" color="teal" variant="light">
+                                <IconCash size={20} stroke={1.8} />
                             </ThemeIcon>
                             <div>
                                 <Group gap="xs" align="center">
                                     <Text fw={700} size="sm" c="#1E293B">
                                         {aperturaActiva
-                                            ? `Caja Activa: ${aperturaActiva?.caja?.nombre || 'Caja'}`
-                                            : 'Historial Global Consolidado'}
+                                            ? `${aperturaActiva?.caja?.nombre || 'Caja'}`
+                                            : 'Historial de Movimientos'}
                                     </Text>
                                     {aperturaActiva ? (
-                                        <>
-                                            <Badge color="teal" variant="light" size="sm" radius="sm">
-                                                TURNO EN CURSO
-                                            </Badge>
-                                            <Badge color="green" variant="dot" size="sm">
-                                                ABIERTA
-                                            </Badge>
-                                        </>
+                                        <Badge color="green" variant="light" size="sm" radius="sm">
+                                            Caja abierta
+                                        </Badge>
                                     ) : (
-                                        <Badge color="blue" variant="light" size="sm" radius="sm">
-                                            TODAS LAS CAJAS
+                                        <Badge color="gray" variant="light" size="sm" radius="sm">
+                                            Todas las cajas
                                         </Badge>
                                     )}
                                 </Group>
                                 <Text size="xs" c="dimmed">
                                     {aperturaActiva
-                                        ? `Sesión #${aperturaActiva.id} · Cajero: ${aperturaActiva.empleado ? `${aperturaActiva.empleado.nombre} ${aperturaActiva.empleado.apellidoPaterno || ''}`.trim() : 'Asignado'} · Fondo inicial: ${Number(aperturaActiva.montoInicial || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN`
-                                        : 'Visualizando entradas y salidas históricas de todos los turnos y terminales'}
+                                        ? `Apertura #${aperturaActiva.id} · Cajero: ${aperturaActiva.empleado ? `${aperturaActiva.empleado.nombre} ${aperturaActiva.empleado.apellidoPaterno || ''}`.trim() : 'Asignado'} · Fondo inicial: $${Number(aperturaActiva.montoInicial || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
+                                        : 'Entradas y salidas registradas en todas las cajas'}
                                 </Text>
                             </div>
                         </Group>
 
-                        <Group gap="xs">
-                            <NativeSelect
-                                size="xs"
-                                data={[
-                                    ...aperturasAbiertas.map((a) => ({
-                                        value: String(a.id),
-                                        label: `${a.caja?.nombre || 'Caja'} (Turno #${a.id}) - Turno Actual`,
-                                    })),
-                                    { value: 'TODAS', label: 'Historial Global (Todas las cajas y turnos)' },
-                                ]}
-                                value={aperturaSeleccionadaId || 'TODAS'}
-                                onChange={(e) => handleCambiarApertura(e.currentTarget.value)}
-                                style={{ minWidth: 260 }}
-                            />
-                        </Group>
+                        <NativeSelect
+                            size="xs"
+                            data={[
+                                ...aperturasAbiertas.map((a) => ({
+                                    value: String(a.id),
+                                    label: `${a.caja?.nombre || 'Caja'} (Apertura #${a.id})`,
+                                })),
+                                { value: 'TODAS', label: 'Todas las cajas' },
+                            ]}
+                            value={aperturaSeleccionadaId || 'TODAS'}
+                            onChange={(e) => handleCambiarApertura(e.currentTarget.value)}
+                            style={{ minWidth: 230 }}
+                        />
                     </Group>
                 </Paper>
             ) : null}
 
-            {/* Métricas de Arqueo de Caja del Turno */}
             {aperturaActiva && (
-                <Grid gutter="md">
+                <Grid gutter="sm">
                     <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#E2E8F0' }}>
-                            <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-                                Fondo Inicial
-                            </Text>
-                            <Text size="xl" fw={800} c="#1E293B">
-                                ${Number(resumenApertura?.montoInicial || aperturaActiva.montoInicial || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                                Monto base al abrir turno
-                            </Text>
-                        </Paper>
-                    </Grid.Col>
-
-                    <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#E2E8F0' }}>
-                            <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-                                Entradas en Efectivo
-                            </Text>
-                            <Text size="xl" fw={800} c="teal.7">
-                                +${Number(resumenApertura?.totalEntradas || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                                Cobros e ingresos validados
-                            </Text>
-                        </Paper>
-                    </Grid.Col>
-
-                    <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#E2E8F0' }}>
-                            <Text size="xs" c="dimmed" fw={700} tt="uppercase">
-                                Salidas en Efectivo
-                            </Text>
-                            <Text size="xl" fw={800} c="red.7">
-                                -${Number(resumenApertura?.totalSalidas || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                                Gastos y retiros autorizados
-                            </Text>
-                        </Paper>
-                    </Grid.Col>
-
-                    <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F0FDF4', borderColor: '#86EFAC' }}>
+                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' }}>
                             <Text size="xs" c="teal.9" fw={700} tt="uppercase">
-                                Saldo en Cajón (Arqueo)
+                                Efectivo en caja
                             </Text>
-                            <Text size="xl" fw={800} c="teal.9">
-                                ${Number(resumenApertura?.saldoDisponible ?? ((Number(aperturaActiva.montoInicial || 0) + Number(resumenApertura?.totalEntradas || 0)) - Number(resumenApertura?.totalSalidas || 0))).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN
+                            <Text size="lg" fw={800} c="teal.9">
+                                ${Number(resumenApertura?.saldoDisponible ?? (
+                                    Number(aperturaActiva.montoInicial || 0)
+                                    + Number(resumenApertura?.totalEntradasEfectivo || 0)
+                                    - Number(resumenApertura?.totalSalidasEfectivo || 0)
+                                )).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                             </Text>
                             <Text size="xs" c="teal.8">
-                                Efectivo físico esperado
+                                Fondo ${Number(resumenApertura?.montoInicial || aperturaActiva.montoInicial || 0).toFixed(2)} + movimientos ef.
+                            </Text>
+                        </Paper>
+                    </Grid.Col>
+
+                    <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
+                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#E2E8F0' }}>
+                            <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+                                Entradas en efectivo
+                            </Text>
+                            <Text size="lg" fw={800} c="teal.7">
+                                +${Number(resumenApertura?.totalEntradasEfectivo ?? 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                                Ventas, visitas y entradas ef.
+                            </Text>
+                        </Paper>
+                    </Grid.Col>
+
+                    <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
+                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#E2E8F0' }}>
+                            <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+                                Salidas en efectivo
+                            </Text>
+                            <Text size="lg" fw={800} c="red.7">
+                                -${Number(resumenApertura?.totalSalidasEfectivo ?? 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                                Gastos y retiros
+                            </Text>
+                        </Paper>
+                    </Grid.Col>
+
+                    <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
+                        <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#E2E8F0' }}>
+                            <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+                                Cobros digitales
+                            </Text>
+                            <Text size="lg" fw={800} c="blue.7">
+                                ${Number(
+                                    resumenApertura?.totalCobrosDigitales
+                                    ?? (
+                                        Number(resumenApertura?.totalVentasTarjeta ?? 0)
+                                        + Number(resumenApertura?.visitasTarjeta ?? 0)
+                                        + Number(resumenApertura?.totalVentasTransferencia ?? 0)
+                                        + Number(resumenApertura?.visitasTransferencia ?? 0)
+                                        + Number(resumenApertura?.totalVentasMercadoPago ?? 0)
+                                    )
+                                ).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                                Tarj. ${(Number(resumenApertura?.totalVentasTarjeta ?? 0) + Number(resumenApertura?.visitasTarjeta ?? 0)).toFixed(2)} · Transf. ${(Number(resumenApertura?.totalVentasTransferencia ?? 0) + Number(resumenApertura?.visitasTransferencia ?? 0)).toFixed(2)} · MP ${Number(resumenApertura?.totalVentasMercadoPago ?? 0).toFixed(2)}
                             </Text>
                         </Paper>
                     </Grid.Col>
