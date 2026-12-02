@@ -11,16 +11,24 @@ import {
 import { IconBell, IconBellRinging } from '@tabler/icons-react';
 import { PanelNotificaciones } from './NavbarNotificaciones.jsx';
 import { useNotificaciones } from './useNotificaciones.js';
+import { useOffline } from '../../context/OfflineContext.jsx';
 import classes from './NotificacionesFab.module.css';
 
 export function NotificacionesFab() {
   const [abierto, setAbierto] = useState(false);
   const { noLeidasCount } = useNotificaciones();
+  const { isOnline } = useOffline();
 
   return (
     <>
       <Tooltip
-        label={noLeidasCount > 0 ? `Notificaciones (${noLeidasCount} sin leer)` : 'Centro de notificaciones'}
+        label={
+          !isOnline
+            ? 'Notificaciones bloqueadas sin conexión'
+            : noLeidasCount > 0
+              ? `Notificaciones (${noLeidasCount} sin leer)`
+              : 'Centro de notificaciones'
+        }
         position="left"
         withArrow
       >
@@ -30,16 +38,23 @@ export function NotificacionesFab() {
             size={20}
             offset={4}
             color="red"
-            disabled={noLeidasCount === 0}
-            processing={noLeidasCount > 0}
+            disabled={!isOnline || noLeidasCount === 0}
+            processing={isOnline && noLeidasCount > 0}
           >
             <ActionIcon
               className={classes.fab}
               size={52}
               radius="xl"
               variant="filled"
-              onClick={() => setAbierto(true)}
-              aria-label="Abrir centro de notificaciones"
+              disabled={!isOnline}
+              onClick={() => {
+                if (isOnline) setAbierto(true);
+              }}
+              aria-label={
+                isOnline
+                  ? 'Abrir centro de notificaciones'
+                  : 'Notificaciones no disponibles sin conexión'
+              }
             >
               {noLeidasCount > 0 ? <IconBellRinging size={23} /> : <IconBell size={23} />}
             </ActionIcon>
@@ -48,7 +63,7 @@ export function NotificacionesFab() {
       </Tooltip>
 
       <Drawer
-        opened={abierto}
+        opened={abierto && isOnline}
         onClose={() => setAbierto(false)}
         position="right"
         size="480px"

@@ -4,11 +4,13 @@ import { notifications } from '@mantine/notifications';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { IconWifiOff } from '@tabler/icons-react';
 import { api } from '../../../scripts/services/api.js';
+import { useOffline } from '../../../context/OfflineContext.jsx';
 import { estaApiSinConexion } from '../../../scripts/services/httpClient.js';
 import { obtenerRegistros } from '../../../utils/ventaHelper/ventaHelpers.js';
 import { CajaProvider } from './CajaProvider.jsx';
 
 export function ProteccionCajaAbierta({ onSessionExpired, children }) {
+    const { isOnline } = useOffline();
     const [intento, setIntento] = useState(0);
     const [estado, setEstado] = useState({ tipo: 'cargando' });
     const location = useLocation();
@@ -75,6 +77,26 @@ export function ProteccionCajaAbierta({ onSessionExpired, children }) {
     }
     if (estado.tipo === 'sesion-expirada') return <Navigate to="/login" replace />;
     if (estado.tipo === 'cerrada') {
+        if (!isOnline) {
+            return (
+                <Center mih={320} p="md">
+                    <Stack align="center" maw={440} gap="md">
+                        <Alert
+                            color="orange"
+                            icon={<IconWifiOff size={18} />}
+                            title="Sin caja abierta en caché local"
+                        >
+                            <Text size="sm">
+                                En modo sin conexión no puedes abrir una caja nueva. Conéctate a internet, abre una caja y pulsa «Sincronizar ahora».
+                            </Text>
+                        </Alert>
+                        <Button variant="default" onClick={() => navigate('/registro-de-ventas')}>
+                            Volver a Ventas
+                        </Button>
+                    </Stack>
+                </Center>
+            );
+        }
         return <Navigate to="/apertura-caja" replace state={{ from: location }} />;
     }
     if (estado.tipo === 'error') {

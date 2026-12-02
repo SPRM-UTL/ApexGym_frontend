@@ -310,7 +310,7 @@ export function DetalleVentaModal({ venta, cargando, onClose, onReturn }) {
                         )}
                     </div>
                     <div className={classes.footer}>
-                        <Group justify="space-between">
+                        <Group justify="flex-end" gap="sm">
                             {['completada', 'completado', 'completa'].includes(String(venta.estado ?? '').toLowerCase()) && (
                                 <Button
                                     color="orange"

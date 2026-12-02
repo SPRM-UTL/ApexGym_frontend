@@ -420,8 +420,9 @@ function DrawerDetalleMovimiento({ movimiento, opened, onClose, onValidar }) {
     const montoTotal = Number(movimiento?.monto ?? 0);
     const esEntrada = movimiento?.tipo === 'ENTRADA';
     const esValidado = movimiento?.estado === 'VALIDADO';
+    const esPendiente = movimiento?.estado === 'PENDIENTE';
     const cajaAbierta = movimiento?.aperturaCaja?.estado === 'ABIERTA';
-    const puedeValidar = !esValidado && cajaAbierta;
+    const puedeValidar = esPendiente && cajaAbierta;
 
     if (!movimiento) return null;
 
@@ -482,6 +483,7 @@ function DrawerDetalleMovimiento({ movimiento, opened, onClose, onValidar }) {
             }}
         >
             <div style={{ flex: 1, paddingBottom: 16 }}>
+
                 <Stack gap="md">
                     <Paper
                         p="md"
@@ -518,6 +520,136 @@ function DrawerDetalleMovimiento({ movimiento, opened, onClose, onValidar }) {
                         </Group>
                     </Paper>
 
+                {/* Header chips */}
+                <Group gap="xs" wrap="wrap" mb="md">
+                    <Badge variant="light" color="gray" leftSection={<IconCalendar size={13} />} size="md" radius="sm">
+                        Fecha: {formatearFechaHora(movimiento.createdAt)}
+                    </Badge>
+                    <Badge variant="light" color="gray" leftSection={<IconUser size={13} />} size="md" radius="sm">
+                        Empleado: {movimiento.empleado ? `${movimiento.empleado.nombre} ${movimiento.empleado.apellidoPaterno}` : '—'}
+                    </Badge>
+                    <Badge variant="light" color="gray" leftSection={<IconCash size={13} />} size="md" radius="sm">
+                        Apertura: {movimiento.aperturaCaja ? `${movimiento.aperturaCaja.caja?.nombre ?? 'Caja'} — ${formatearFechaHora(movimiento.aperturaCaja.fechaApertura)}` : '—'}
+                    </Badge>
+                    <Badge color={esEntrada ? 'green' : 'red'} variant="light" size="md" radius="sm">
+                        {movimiento.tipo ?? '—'}
+                    </Badge>
+                    <Badge color={esValidado ? 'green' : esPendiente ? 'yellow' : 'gray'} variant="light" size="md" radius="sm">
+                        {movimiento.estado ?? 'PENDIENTE'}
+                    </Badge>
+                </Group>
+
+                {/* Tabs de navegación */}
+                <Tabs defaultValue="resumen" color="orange">
+                    <Tabs.List mb="md">
+                        <Tabs.Tab value="resumen">Resumen</Tabs.Tab>
+                        <Tabs.Tab value="billetes">Billetes y Monedas</Tabs.Tab>
+                    </Tabs.List>
+
+                    {/* ─── Tab: Resumen ─── */}
+                    <Tabs.Panel value="resumen">
+                        <Stack gap="md">
+                            {/* Card 1: Monto y Concepto */}
+                            <SectionCard
+                                icon={<IconArrowsExchange size={22} stroke={1.8} />}
+                                iconBg={esEntrada ? '#EBFBEE' : '#FFF5F5'}
+                                iconColor={esEntrada ? '#2B8A3E' : '#E03131'}
+                                title={movimiento.concepto ?? 'Concepto no especificado'}
+                                subtitle={`Movimiento de ${esEntrada ? 'ingreso' : 'egreso'} registrado`}
+                                rightAmount={`${esEntrada ? '+' : '-'}$${montoTotal.toFixed(2)}`}
+                                rightAmountColor={esEntrada ? '#2B8A3E' : '#E03131'}
+                                collapsible={false}
+                            />
+
+                            {/* Card 2: Conteo de efectivo registrado */}
+                            <SectionCard
+                                icon={<IconCash size={22} stroke={1.8} />}
+                                iconBg="#FFF4EC"
+                                iconColor="#FF6A00"
+                                title={`Conteo de efectivo (${esEntrada ? 'ingreso' : 'egreso'})`}
+                                subtitle="Desglose físico registrado en este movimiento"
+                                rightAmount={`$${montoTotal.toFixed(2)}`}
+                                rightAmountColor="#FF6A00"
+                                collapsible={true}
+                                defaultOpen={true}
+                            >
+                                <Table withTableBorder withColumnBorders style={{ fontSize: 13 }}>
+                                    <Table.Thead>
+                                        <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
+                                            <Table.Th>Denominación</Table.Th>
+                                            <Table.Th style={{ textAlign: 'center', width: 100 }}>Cantidad</Table.Th>
+                                            <Table.Th style={{ textAlign: 'right', width: 120 }}>Subtotal</Table.Th>
+                                        </Table.Tr>
+                                    </Table.Thead>
+                                    <Table.Tbody>
+                                        {DENOMINACIONES.map((d) => {
+                                            const cant = Number(desgloseFinal[d.valor] ?? 0);
+                                            if (cant === 0) return null;
+                                            return (
+                                                <Table.Tr key={d.valor}>
+                                                    <Table.Td fw={600}>{d.label}</Table.Td>
+                                                    <Table.Td style={{ textAlign: 'center' }}>{cant}</Table.Td>
+                                                    <Table.Td style={{ textAlign: 'right', fontWeight: 600 }}>
+                                                        ${(d.valor * cant).toFixed(2)}
+                                                    </Table.Td>
+                                                </Table.Tr>
+                                            );
+                                        })}
+                                    </Table.Tbody>
+                                </Table>
+                            </SectionCard>
+
+                            {/* Card 3: Resumen de Composición */}
+                            <SectionCard
+                                icon={<IconCoins size={22} stroke={1.8} />}
+                                iconBg="#E7F5FF"
+                                iconColor="#1C7ED6"
+                                title="Resumen del Movimiento"
+                                subtitle="Composición del efectivo y piezas físicas"
+                                collapsible={true}
+                                defaultOpen={true}
+                            >
+                                <Stack gap="xs">
+                                    <Group justify="space-between">
+                                        <Text size="xs" c="dimmed">Total en Billetes:</Text>
+                                        <Text fw={700} size="xs">${totalBilletes.toFixed(2)}</Text>
+                                    </Group>
+                                    <Divider my={2} />
+                                    <Group justify="space-between">
+                                        <Text size="xs" c="dimmed">Total en Monedas:</Text>
+                                        <Text fw={700} size="xs">${totalMonedas.toFixed(2)}</Text>
+                                    </Group>
+                                    <Divider my={2} />
+                                    <Group justify="space-between">
+                                        <Text size="xs" c="dimmed">Piezas físicas totales:</Text>
+                                        <Text fw={700} size="xs">{totalPiezas} piezas</Text>
+                                    </Group>
+                                </Stack>
+                            </SectionCard>
+
+                            {/* Observaciones registradas */}
+                            {movimiento.observaciones && (
+                                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#F8FAFC' }}>
+                                    <Text size="xs" c="dimmed" fw={600} mb={2}>Observaciones registradas:</Text>
+                                    <Text size="sm">{movimiento.observaciones}</Text>
+                                </Paper>
+                            )}
+
+                            {/* Alerta de Auditoría */}
+                            <Alert
+                                icon={<IconInfoCircle size={18} />}
+                                color="blue"
+                                variant="light"
+                                radius="md"
+                            >
+                                <Text size="xs">
+                                    Por control de auditoría contable, los movimientos registrados no se pueden editar ni eliminar. <b>En caso de haberse equivocado, debes abrir otro movimiento</b> y corregir ese movimiento en ese nuevo registro especificando el motivo en las observaciones.
+                                
+                                </Text>
+                            </Alert>
+                        </Stack>
+                    </Tabs.Panel>
+                </Tabs>
                     <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
                         <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb="sm">
                             Detalles de la operación
@@ -722,7 +854,11 @@ export function MovimientosCaja() {
         const aperturaLabel = apertura
             ? `${apertura.caja?.nombre ?? 'Caja'} — ${formatearFechaHora(apertura.fechaApertura)}`
             : '—';
-        const esValidado = record.estado === 'VALIDADO';
+        const colorEstado = record.estado === 'VALIDADO'
+            ? 'green'
+            : record.estado === 'PENDIENTE'
+                ? 'yellow'
+                : 'gray';
 
         return {
             id:       record.id,
@@ -752,7 +888,7 @@ export function MovimientosCaja() {
                 </Group>
             ),
             estado: (
-                <Badge color={esValidado ? 'green' : 'yellow'} variant="light">
+                <Badge color={colorEstado} variant="light">
                     {record.estado ?? 'PENDIENTE'}
                 </Badge>
             ),
@@ -960,6 +1096,20 @@ export function MovimientosCaja() {
                 drawerSize={740}
                 servicio={api.movimientoCaja}
                 columnas={COLUMNAS}
+                filters={[
+                    {
+                        key: 'estado',
+                        label: 'Estado',
+                        type: 'select',
+                        options: [
+                            { value: 'PENDIENTE', label: 'Pendiente' },
+                            { value: 'VALIDADO', label: 'Validado' },
+                            { value: 'ANULADO', label: 'Anulado' },
+                        ],
+                        getValue: (movimiento) => movimiento.estado,
+                        normalizeValue: (valor) => String(valor ?? '').toUpperCase(),
+                    },
+                ]}
                 campos={CAMPOS}
                 valoresIniciales={useMemo(() => ({
                     ...INICIAL,
@@ -984,12 +1134,15 @@ export function MovimientosCaja() {
                     }
                     const mov = recordOriginal ?? fila?._recordOriginal ?? fila;
                     const esValidado = mov?.estado === 'VALIDADO';
+                    const esPendiente = mov?.estado === 'PENDIENTE';
                     const cajaAbierta = mov?.aperturaCaja?.estado === 'ABIERTA';
 
-                    const puedeValidar = !esValidado && cajaAbierta;
+                    const puedeValidar = esPendiente && cajaAbierta;
                     const tooltipValidar = esValidado
                         ? 'Movimiento ya validado y auditado'
-                        : (!cajaAbierta
+                        : mov?.estado === 'ANULADO'
+                            ? 'Movimiento anulado; no se puede validar'
+                            : (!cajaAbierta
                             ? 'No se puede validar si la caja no está abierta'
                             : 'Validar movimiento de caja');
 

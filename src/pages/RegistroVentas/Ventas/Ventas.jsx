@@ -600,8 +600,12 @@ export function Ventas() {
                 setConfirmacionTerminal(false);
                 setCancelacionPendiente({ venta: ventaCompleta, reload });
             });
-        } catch {
-            notifications.show({ color: 'red', message: 'No se pudo validar el estado de devolución de la venta.' });
+        } catch (error) {
+            console.error('[Ventas] No se pudo cargar el detalle antes de cancelar la venta:', error);
+            const detalle = error?.message
+                ? `No se pudo validar el estado de devolución de la venta: ${error.message}`
+                : 'No se pudo validar el estado de devolución de la venta.';
+            notifications.show({ color: 'red', message: detalle });
         }
     };
 
@@ -634,11 +638,15 @@ export function Ventas() {
             }
             notifications.show({ color: 'green', message: 'Venta cancelada correctamente.' });
         } catch (error) {
+            console.error('[Ventas] Falló la cancelación de la venta:', error);
             const mensajeSeguro = obtenerMensajeSeguroVenta(error, 'la cancelación');
+            const detalle = error?.statusCode && error.statusCode < 500
+                ? error.message
+                : null;
             notifications.show({
                 color: 'red',
                 title: 'No se pudo completar la cancelación',
-                message: mensajeSeguro,
+                message: detalle || mensajeSeguro,
             });
         } finally {
             setCancelando(false);

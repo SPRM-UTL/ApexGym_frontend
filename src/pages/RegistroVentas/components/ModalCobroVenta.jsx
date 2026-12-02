@@ -131,29 +131,57 @@ export function ModalCobroVenta({
                     rightSection={cargandoClientes ? <Loader size="xs" /> : undefined}
                     value={clienteId}
                     onChange={onClienteChange}
-                    filter={({ options }) => options}
+                    filter={({ options, search }) => {
+                        const termino = search.trim().toLocaleLowerCase();
+                        return options.filter((opcion) => {
+                            const cliente = opcionesClientes.find((registro) => String(registro.id) === opcion.value);
+                            if (!cliente) return false;
+                            const datos = [
+                                cliente.nombre,
+                                cliente.apellidoPaterno,
+                                cliente.apellidoMaterno,
+                                cliente.telefono,
+                                cliente.correo,
+                                cliente.email,
+                                cliente.id,
+                            ].filter(Boolean).join(' ').toLocaleLowerCase();
+                            return datos.includes(termino);
+                        });
+                    }}
+                    renderOption={({ option }) => {
+                        const cliente = opcionesClientes.find((registro) => String(registro.id) === option.value);
+                        if (!cliente) return option.label;
+                        const contacto = [
+                            cliente.telefono ? `Tel. ${cliente.telefono}` : null,
+                            cliente.correo || cliente.email || null,
+                        ].filter(Boolean).join(' · ');
+
+                        return (
+                            <Stack gap={2}>
+                                <Text size="sm">{option.label}</Text>
+                                <Text size="xs" c="dimmed">
+                                    {contacto ? `${contacto} · ID ${cliente.id}` : `ID ${cliente.id}`}
+                                </Text>
+                            </Stack>
+                        );
+                    }}
                     comboboxProps={{ zIndex: 1400 }}
                     data={opcionesClientes.map((cliente) => {
-                        const nombreCompleto = [cliente.nombre, cliente.apellidoPaterno, cliente.apellidoMaterno]
+                        const nombreCompleto = [
+                            cliente.nombre,
+                            cliente.apellidoPaterno,
+                            cliente.apellidoMaterno,
+                        ]
                             .filter(Boolean)
                             .join(' ');
-                        const correo = cliente.correo ? String(cliente.correo).trim() : '';
+
                         return {
                             value: String(cliente.id),
-                            label: correo ? `${nombreCompleto} — ${correo}` : nombreCompleto,
-                            nombreCompleto,
-                            correo,
+                            label: nombreCompleto,
                         };
                     })}
-                    renderOption={({ option }) => (
-                        <div>
-                            <Text size="sm" fw={500} lh={1.25}>{option.nombreCompleto || option.label}</Text>
-                            {option.correo && (
-                                <Text size="xs" c="dimmed" lh={1.2}>{option.correo}</Text>
-                            )}
-                        </div>
-                    )}
                 />
+
                 {busquedaCliente.trim() && (
                     <Group justify="space-between" align="center">
                         <Text size="xs" c="dimmed">

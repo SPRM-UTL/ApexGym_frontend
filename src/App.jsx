@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import Login from './pages/Login/Login.jsx';
 import Dashboard from './pages/Dashboard/Dashboard.jsx';
 import { Usuarios } from './pages/Usuarios/Usuarios.jsx';
@@ -42,17 +42,20 @@ import { DashboardReportes } from './pages/DashboardReportes/DashboardReportes.j
 import { Almacenes } from './pages/Almacenes/Almacenes.jsx';
 import { PedidosCompra } from './pages/PedidosCompra/PedidosCompra.jsx';
 import { EmpresaProvider } from './context/EmpresaContext.jsx';
-import { SucursalProvider } from './context/SucursalContext.jsx';
-import { OfflineProvider } from './context/OfflineContext.jsx';
+import { SucursalProvider, useSucursal } from './context/SucursalContext.jsx';
+import { OfflineProvider, useOffline } from './context/OfflineContext.jsx';
 import { SeccionesProvider, useSecciones } from './context/SeccionesContext.jsx';
 import { ControlAcceso } from './pages/Asistencias/ControlAcceso.jsx';
 import { EntregasQr } from './pages/EntregasQr/EntregasQr.jsx';
 import { PaginaError } from './pages/Error/PaginaError.jsx';
+import { PaginaSinConexion } from './pages/Error/PaginaSinConexion.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary.jsx';
 import { PWABadge } from './PWABadge.jsx';
 import { notifications } from '@mantine/notifications';
 import {
+  esRutaPermitidaOfflineVentas,
   esSeccionConocida,
+  obtenerRutaVentasPermitida,
   tieneAccesoModulo,
   tieneAccesoSeccion,
 } from './scripts/modulosRutas.js';
@@ -181,6 +184,31 @@ const RUTAS_MODULOS = [
 ];
 
 function RutasApp({ estaLogeadoEn, accionLogin, accionLogout, onSessionExpired }) {
+  const { isOnline } = useOffline();
+  const { secciones, cargandoSecciones } = useSecciones();
+  const { sucursalConfirmada } = useSucursal();
+  const location = useLocation();
+
+  if (estaLogeadoEn && !isOnline) {
+    if (esUsuarioCliente()) {
+      return <PaginaSinConexion />;
+    }
+    if (cargandoSecciones && secciones.length === 0) {
+      return <PantallaCarga />;
+    }
+    const rutaVentasOffline = obtenerRutaVentasPermitida(secciones);
+    if (!rutaVentasOffline) {
+      return <PaginaSinConexion />;
+    }
+    if (!sucursalConfirmada) {
+      if (location.pathname !== '/seleccionar-sucursal') {
+        return <Navigate to="/seleccionar-sucursal" replace />;
+      }
+    } else if (!esRutaPermitidaOfflineVentas(location.pathname)) {
+      return <Navigate to={rutaVentasOffline} replace />;
+    }
+  }
+
   return (
     <Routes>
       <Route
