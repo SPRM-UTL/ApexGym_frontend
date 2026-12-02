@@ -1,10 +1,45 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { esUsuarioCliente } from '../scripts/constantes.js';
+import { esUsuarioCliente, obtenerUsuarioActual } from '../scripts/constantes.js';
 import { api } from '../scripts/services/api.js';
 
 const STORAGE_KEY_SUCURSAL_ID = 'apexgym_sucursal_activa_id';
 const STORAGE_KEY_SUCURSAL_CONFIRMADA = 'apexgym_sucursal_sesion_confirmada';
+const STORAGE_KEY_SUCURSALES_CACHE = 'apexgym_sucursales_cache';
 
+function identificarUsuarioActual() {
+    const usuario = obtenerUsuarioActual();
+    if (!usuario) return null;
+    return usuario.id ?? usuario.usuarioId ?? usuario.correo ?? usuario.email ?? null;
+}
+
+function leerSucursalesGuardadas() {
+    try {
+        const crudo = localStorage.getItem(STORAGE_KEY_SUCURSALES_CACHE);
+        if (!crudo) return null;
+        const datos = JSON.parse(crudo);
+        const usuarioId = identificarUsuarioActual();
+        if (usuarioId == null || String(datos?.usuarioId) !== String(usuarioId)) return null;
+        return Array.isArray(datos?.sucursales) && datos.sucursales.length > 0
+            ? datos.sucursales
+            : null;
+    } catch {
+        return null;
+    }
+}
+
+function guardarSucursales(sucursales) {
+    try {
+        localStorage.setItem(STORAGE_KEY_SUCURSALES_CACHE, JSON.stringify({
+            usuarioId: identificarUsuarioActual(),
+            sucursales,
+            actualizadoEn: new Date().toISOString(),
+        }));
+    } catch {
+        // Almacenamiento restringido: continuar sin respaldo
+    }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export const DEFAULT_SUCURSAL = {
     id: 1,
     empresaId: 1,
@@ -31,7 +66,11 @@ const SucursalContext = createContext({
 });
 
 export function SucursalProvider({ estaLogeadoEn, children }) {
-    const [sucursales, setSucursales] = useState([DEFAULT_SUCURSAL]);
+    const [sucursales, setSucursales] = useState(() => (
+        estaLogeadoEn && !esUsuarioCliente()
+            ? leerSucursalesGuardadas() || [DEFAULT_SUCURSAL]
+            : [DEFAULT_SUCURSAL]
+    ));
     const [sucursalActivaId, setSucursalActivaId] = useState(() => {
         try {
             const guardado = localStorage.getItem(STORAGE_KEY_SUCURSAL_ID);
@@ -68,14 +107,19 @@ export function SucursalProvider({ estaLogeadoEn, children }) {
             const respuesta = await api.sucursal.obtenerTodos();
             if (respuesta?.responseFlag === 0 && Array.isArray(respuesta?.data) && respuesta.data.length > 0) {
                 setSucursales(respuesta.data);
+                guardarSucursales(respuesta.data);
                 return respuesta.data;
             }
         } catch {
-            // En caso de que no tenga permisos o error de red, fallback a matriz
+            const cacheadas = leerSucursalesGuardadas();
+            if (cacheadas) {
+                setSucursales(cacheadas);
+                return cacheadas;
+            }
         } finally {
             setCargandoSucursales(false);
         }
-        return [DEFAULT_SUCURSAL];
+        return leerSucursalesGuardadas() || [DEFAULT_SUCURSAL];
     }, []);
 
     const seleccionarSucursal = useCallback((idOSucursal) => {
@@ -160,6 +204,7 @@ export function SucursalProvider({ estaLogeadoEn, children }) {
     return <SucursalContext.Provider value={valor}>{children}</SucursalContext.Provider>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useSucursal() {
     return useContext(SucursalContext);
 }

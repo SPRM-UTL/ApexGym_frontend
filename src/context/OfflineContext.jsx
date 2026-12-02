@@ -10,7 +10,11 @@ import {
 import { notifications } from '@mantine/notifications';
 import { appUrl, esUsuarioCliente } from '../scripts/constantes.js';
 import { api } from '../scripts/services/api.js';
-import { httpClient, verificarAlcanzabilidadApi } from '../scripts/services/httpClient.js';
+import {
+  estaApiSinConexion,
+  httpClient,
+  verificarAlcanzabilidadApi,
+} from '../scripts/services/httpClient.js';
 import { useSucursal } from './SucursalContext.jsx';
 import {
   CATALOGOS_VENTA_OFFLINE,
@@ -147,12 +151,13 @@ export function OfflineProvider({ estaLogeadoEn, children }) {
   const { sucursalActiva } = useSucursal();
   const sucursalId = Number(sucursalActiva?.id || 1);
 
-  const [isOnline, setIsOnline] = useState(() => (
-    typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+  const [isOnline, setIsOnline] = useState(() => {
+    const redNavegador = typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
       ? navigator.onLine
-      : true
-  ));
-  const [apiAlcanzable, setApiAlcanzable] = useState(true);
+      : true;
+    return redNavegador && !estaApiSinConexion();
+  });
+  const [apiAlcanzable, setApiAlcanzable] = useState(() => !estaApiSinConexion());
   const [sincronizando, setSincronizando] = useState(false);
   const [datosLocales, setDatosLocales] = useState({
     ...RESUMEN_INICIAL,
@@ -178,6 +183,8 @@ export function OfflineProvider({ estaLogeadoEn, children }) {
   );
 
   const sincronizandoRef = useRef(false);
+  const verificacionEnVueloRef = useRef(null);
+  const ultimaVerificacionRef = useRef(0);
   const sucursalIdRef = useRef(sucursalId);
   sucursalIdRef.current = sucursalId;
 
@@ -425,11 +432,24 @@ export function OfflineProvider({ estaLogeadoEn, children }) {
     return resultado;
   }, []);
 
-  const verificarConexionApi = useCallback(async () => {
-    const alcanzable = await verificarAlcanzabilidadApi();
-    setIsOnline(alcanzable);
-    setApiAlcanzable(alcanzable);
-    return alcanzable;
+  const verificarConexionApi = useCallback(async (opciones) => {
+    if (verificacionEnVueloRef.current) {
+      return verificacionEnVueloRef.current;
+    }
+
+    const solicitud = verificarAlcanzabilidadApi(opciones)
+      .then((alcanzable) => {
+        setIsOnline(alcanzable);
+        setApiAlcanzable(alcanzable);
+        return alcanzable;
+      })
+      .finally(() => {
+        ultimaVerificacionRef.current = Date.now();
+        verificacionEnVueloRef.current = null;
+      });
+
+    verificacionEnVueloRef.current = solicitud;
+    return solicitud;
   }, []);
 
   const descartarVentaOffline = useCallback(async (venta, motivo) => {
@@ -637,14 +657,51 @@ export function OfflineProvider({ estaLogeadoEn, children }) {
     };
   }, []);
 
-  // Sondeo de recuperación: hay red pero la API no responde, revisar cada 30 s
+  // Comprobación inicial al autenticar y al volver el foco a la ventana (sin duplicar
+  // cuando `isOnline` cambia ni disparar dos veces por focus + visibilitychange).
   useEffect(() => {
-    if (!estaLogeadoEn || isOnline) return undefined;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return undefined;
+    if (!estaLogeadoEn) return undefined;
+
+    const revisar = ({ respetarEnfriamiento = false } = {}) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setApiAlcanzable(false);
+        setIsOnline(false);
+        return;
+      }
+      if (respetarEnfriamiento && Date.now() - ultimaVerificacionRef.current < 3000) {
+        return;
+      }
+      verificarConexionApi({ timeoutMs: 2500 });
+    };
+
+    revisar();
+    const alVolverFoco = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        revisar({ respetarEnfriamiento: true });
+      }
+    };
+
+    window.addEventListener('focus', alVolverFoco);
+    document.addEventListener('visibilitychange', alVolverFoco);
+
+    return () => {
+      window.removeEventListener('focus', alVolverFoco);
+      document.removeEventListener('visibilitychange', alVolverFoco);
+    };
+  }, [estaLogeadoEn, verificarConexionApi]);
+
+  // Sondeo periódico: cada 15 s si está offline, cada 30 s si está online
+  useEffect(() => {
+    if (!estaLogeadoEn) return undefined;
 
     const intervalo = setInterval(() => {
-      verificarConexionApi();
-    }, 30000);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setApiAlcanzable(false);
+        setIsOnline(false);
+        return;
+      }
+      verificarConexionApi({ timeoutMs: 2500 });
+    }, isOnline ? 30000 : 15000);
 
     return () => clearInterval(intervalo);
   }, [estaLogeadoEn, isOnline, verificarConexionApi]);

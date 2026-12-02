@@ -228,15 +228,6 @@ export function obtenerRutaVentasPermitida(secciones) {
 }
 
 /**
- * Indica si el usuario tiene permisos para acceder al módulo de Ventas.
- * @param {Array} secciones
- * @returns {boolean}
- */
-export function tienePermisoVentas(secciones) {
-    return Boolean(obtenerRutaVentasPermitida(secciones));
-}
-
-/**
  * Indica si la ruta actual corresponde al flujo de Ventas permitido en modo sin conexión.
  * @param {string} pathname
  * @returns {boolean}

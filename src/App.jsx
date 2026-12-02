@@ -42,11 +42,12 @@ import { DashboardReportes } from './pages/DashboardReportes/DashboardReportes.j
 import { Almacenes } from './pages/Almacenes/Almacenes.jsx';
 import { PedidosCompra } from './pages/PedidosCompra/PedidosCompra.jsx';
 import { EmpresaProvider } from './context/EmpresaContext.jsx';
-import { SucursalProvider } from './context/SucursalContext.jsx';
+import { SucursalProvider, useSucursal } from './context/SucursalContext.jsx';
 import { OfflineProvider, useOffline } from './context/OfflineContext.jsx';
 import { SeccionesProvider, useSecciones } from './context/SeccionesContext.jsx';
 import { ControlAcceso } from './pages/Asistencias/ControlAcceso.jsx';
 import { PaginaError } from './pages/Error/PaginaError.jsx';
+import { PaginaSinConexion } from './pages/Error/PaginaSinConexion.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary.jsx';
 import { PWABadge } from './PWABadge.jsx';
 import { notifications } from '@mantine/notifications';
@@ -156,14 +157,25 @@ const RUTAS_MODULOS = [
 function RutasApp({ estaLogeadoEn, accionLogin, accionLogout, onSessionExpired }) {
   const { isOnline } = useOffline();
   const { secciones, cargandoSecciones } = useSecciones();
+  const { sucursalConfirmada } = useSucursal();
   const location = useLocation();
 
-  if (estaLogeadoEn && !isOnline && !esUsuarioCliente()) {
+  if (estaLogeadoEn && !isOnline) {
+    if (esUsuarioCliente()) {
+      return <PaginaSinConexion />;
+    }
     if (cargandoSecciones && secciones.length === 0) {
       return <PantallaCarga />;
     }
     const rutaVentasOffline = obtenerRutaVentasPermitida(secciones);
-    if (rutaVentasOffline && !esRutaPermitidaOfflineVentas(location.pathname)) {
+    if (!rutaVentasOffline) {
+      return <PaginaSinConexion />;
+    }
+    if (!sucursalConfirmada) {
+      if (location.pathname !== '/seleccionar-sucursal') {
+        return <Navigate to="/seleccionar-sucursal" replace />;
+      }
+    } else if (!esRutaPermitidaOfflineVentas(location.pathname)) {
       return <Navigate to={rutaVentasOffline} replace />;
     }
   }

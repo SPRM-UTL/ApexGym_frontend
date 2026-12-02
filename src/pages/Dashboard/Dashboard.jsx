@@ -14,6 +14,7 @@ import {
     Space,
     Text,
     ThemeIcon,
+    Tooltip,
     UnstyledButton,
 } from '@mantine/core';
 import {
@@ -94,12 +95,13 @@ export function Dashboard({ children, onLogout }) {
     } = useSucursal();
 
     const { secciones, cargandoSecciones: cargando, errorSecciones: errorCarga } = useSecciones();
-    const { isOnline } = useOffline();
+    const { isOnline, verificarConexionApi } = useOffline();
 
-    const rutaVentasOffline = useMemo(
-        () => (!isOnline && !esCliente ? obtenerRutaVentasPermitida(secciones) : null),
-        [isOnline, esCliente, secciones]
+    const rutaVentasPermitida = useMemo(
+        () => (!esCliente ? obtenerRutaVentasPermitida(secciones) : null),
+        [esCliente, secciones]
     );
+    const rutaVentasOffline = !isOnline ? rutaVentasPermitida : null;
     const modoSoloVentasOffline = Boolean(rutaVentasOffline);
 
     const tieneDashboardReportes = useMemo(
@@ -125,7 +127,7 @@ export function Dashboard({ children, onLogout }) {
     const enInicio = location.pathname === '/' || Boolean(seccionActiva);
 
     cambioNombreWeb(
-        !sucursalConfirmada && !esCliente && !modoSoloVentasOffline
+        !sucursalConfirmada && !esCliente
             ? 'Seleccionar Sucursal'
             : !mostrarChildren
             ? seccionActiva?.nombre || 'Inicio'
@@ -134,7 +136,7 @@ export function Dashboard({ children, onLogout }) {
 
     const irInicio = () => {
         if (modoSoloVentasOffline && rutaVentasOffline) {
-            navigate(rutaVentasOffline);
+            navigate(sucursalConfirmada ? rutaVentasOffline : '/seleccionar-sucursal');
             return;
         }
         navigate('/');
@@ -157,24 +159,35 @@ export function Dashboard({ children, onLogout }) {
     const seccionContexto = moduloEnRuta?.seccion ?? seccionActiva;
 
     const migas = modoSoloVentasOffline
-        ? [
-            {
-                label: 'Modo sin conexión',
-                onClick: null,
-            },
-            location.pathname.startsWith('/registro-de-ventas/nueva')
-                ? {
-                    label: 'Ventas',
-                    onClick: () => navigate(rutaVentasOffline),
-                }
-                : {
-                    label: 'Ventas',
+        ? !sucursalConfirmada
+            ? [
+                {
+                    label: 'Modo sin conexión',
                     onClick: null,
                 },
-            ...(location.pathname.startsWith('/registro-de-ventas/nueva')
-                ? [{ label: 'Nueva venta', onClick: null }]
-                : []),
-        ]
+                {
+                    label: 'Seleccionar Sucursal',
+                    onClick: null,
+                },
+            ]
+            : [
+                {
+                    label: 'Modo sin conexión',
+                    onClick: null,
+                },
+                location.pathname.startsWith('/registro-de-ventas/nueva')
+                    ? {
+                        label: 'Ventas',
+                        onClick: () => navigate(rutaVentasOffline),
+                    }
+                    : {
+                        label: 'Ventas',
+                        onClick: null,
+                    },
+                ...(location.pathname.startsWith('/registro-de-ventas/nueva')
+                    ? [{ label: 'Nueva venta', onClick: null }]
+                    : []),
+            ]
         : [
             {
                 label: 'Inicio',
@@ -230,12 +243,14 @@ export function Dashboard({ children, onLogout }) {
             return <PortalClienteInicio usuario={usuarioActual} />;
         }
 
-        if (!sucursalConfirmada && !modoSoloVentasOffline) {
+        if (!sucursalConfirmada) {
             return (
                 <>
                     <Text className={classes.pageTitle}>Seleccionar Sucursal de Operación</Text>
                     <Text className={classes.pageSubtitle}>
-                        Cada sucursal cuenta con diferentes empleados, productos, cajas e inventario. Elige la sede con la que deseas operar hoy:
+                        {modoSoloVentasOffline
+                            ? 'Sin conexión: selecciona la sucursal con la que vas a operar para continuar al módulo de Ventas.'
+                            : 'Cada sucursal cuenta con diferentes empleados, productos, cajas e inventario. Elige la sede con la que deseas operar hoy:'}
                     </Text>
                     <Space h={16} />
                     <SimpleGrid cols={{ base: 1, sm: 2, md: 3, lg: 4 }} spacing="md">
@@ -244,7 +259,35 @@ export function Dashboard({ children, onLogout }) {
                                 key={suc.id}
                                 sucursal={suc}
                                 esActiva={suc.id === sucursalActiva?.id}
-                                onClick={(s) => {
+                                onClick={async (s) => {
+                                    // Si el usuario tiene permiso de ventas, confirmamos primero
+                                    // de forma síncrona: así, si verificarConexionApi detecta caída
+                                    // y pone isOnline=false en mitad del clic, RutasApp ya ve
+                                    // sucursalConfirmada=true y no rebota a /seleccionar-sucursal.
+                                    if (rutaVentasPermitida) {
+                                        confirmarSucursal(s.id);
+                                        notifications.show({
+                                            title: 'Sucursal seleccionada',
+                                            message: `Operando en ${s.nombre}`,
+                                            color: 'orange',
+                                        });
+                                        const conectado = isOnline
+                                            ? await verificarConexionApi({ timeoutMs: 2000 })
+                                            : false;
+                                        if (!conectado) {
+                                            navigate(rutaVentasPermitida, { replace: true });
+                                        }
+                                        return;
+                                    }
+
+                                    const conectado = isOnline
+                                        ? await verificarConexionApi({ timeoutMs: 2000 })
+                                        : false;
+
+                                    if (!conectado) {
+                                        return;
+                                    }
+
                                     confirmarSucursal(s.id);
                                     notifications.show({
                                         title: 'Sucursal seleccionada',
@@ -458,20 +501,16 @@ export function Dashboard({ children, onLogout }) {
                                         </Menu.Item>
                                     );
                                 })}
-                                {!modoSoloVentasOffline && (
-                                    <>
-                                        <Menu.Divider />
-                                        <Menu.Item
-                                            leftSection={<IconRefresh size={14} />}
-                                            onClick={() => {
-                                                desconfirmarSucursal();
-                                                navigate('/');
-                                            }}
-                                        >
-                                            Cambiar de sucursal...
-                                        </Menu.Item>
-                                    </>
-                                )}
+                                <Menu.Divider />
+                                <Menu.Item
+                                    leftSection={<IconRefresh size={14} />}
+                                    onClick={() => {
+                                        desconfirmarSucursal();
+                                        navigate(modoSoloVentasOffline ? '/seleccionar-sucursal' : '/');
+                                    }}
+                                >
+                                    Cambiar de sucursal...
+                                </Menu.Item>
                             </Menu.Dropdown>
                         </Menu>
                     )}
@@ -481,17 +520,26 @@ export function Dashboard({ children, onLogout }) {
 
                     <UserButton usuario={usuarioActual} />
 
-                    <Button
-                        variant="subtle"
-                        color="gray"
-                        size="xs"
-                        leftSection={<IconLogout size={15} stroke={1.7} />}
-                        onClick={onLogout}
-                        className={classes.logoutBtn}
-                        aria-label="Cerrar sesión"
+                    <Tooltip
+                        label="No puedes cerrar sesión sin conexión"
+                        disabled={isOnline}
+                        withArrow
                     >
-                        <span className={classes.logoutLabel}>Cerrar sesión</span>
-                    </Button>
+                        <Button
+                            variant="subtle"
+                            color="gray"
+                            size="xs"
+                            leftSection={<IconLogout size={15} stroke={1.7} />}
+                            disabled={!isOnline}
+                            onClick={() => {
+                                if (isOnline) onLogout();
+                            }}
+                            className={classes.logoutBtn}
+                            aria-label="Cerrar sesión"
+                        >
+                            <span className={classes.logoutLabel}>Cerrar sesión</span>
+                        </Button>
+                    </Tooltip>
                 </Group>
             </header>
 
