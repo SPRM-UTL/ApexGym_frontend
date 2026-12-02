@@ -49,6 +49,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../scripts/services/api.js';
 import { cambioNombreWeb } from '../../scripts/globales.js';
+import { resolverUrlImagen } from '../../scripts/constantes.js';
 import { DrawerRegistrarVisita } from './DrawerRegistrarVisita.jsx';
 import { HistorialAsistencias } from './HistorialAsistencias.jsx';
 import { EncabezadoTabla } from '../../components/TablaRegistros/TablaRegistros.jsx';
@@ -110,11 +111,7 @@ export function ControlAcceso() {
     // { acceso: boolean, codigo, mensaje, cliente, membresia, diasRestantes, fechaExpiracion, advertencia, tipoAcceso }
     const [temporizadorSemaforo, setTemporizadorSemaforo] = useState(null);
 
-    // Flujo de confirmación manual de socio seleccionado
-    const [socioSeleccionado, setSocioSeleccionado] = useState(null);
-    const [validacionSocioManual, setValidacionSocioManual] = useState(null);
-    const [validandoMembresia, setValidandoMembresia] = useState(false);
-    const [registrandoIngreso, setRegistrandoIngreso] = useState(false);
+    // Observaciones opcionales para el ingreso inmediato
     const [observacionesIngreso, setObservacionesIngreso] = useState('');
 
     // Referencias
@@ -301,15 +298,71 @@ export function ControlAcceso() {
         setTemporizadorSemaforo(timer);
     };
 
-    // Procesar código inmediato (Pistola Láser USB, Escáner QR o Enter en campo)
+    // Procesar código inmediato (Pistola Láser USB, Escáner QR, ID o búsqueda por nombre)
     const procesarEscaneoRapido = async (codigoOTexto) => {
         const valor = (codigoOTexto || busqueda).trim();
         if (!valor) return;
 
+        const esCodigoOId =
+            valor.startsWith('APEXGYM|') ||
+            /^APX-/i.test(valor) ||
+            /^#?\d+$/.test(valor);
+
+        if (!esCodigoOId) {
+            if (resultadosBusqueda.length === 1 && mostrarResultados) {
+                await seleccionarSocio(resultadosBusqueda[0]);
+                return;
+            }
+
+            try {
+                setBuscando(true);
+                const resBusqueda = await api.asistencia.buscarClientes(valor);
+                const coincidencias =
+                    resBusqueda.responseFlag === 0 && Array.isArray(resBusqueda.data)
+                        ? resBusqueda.data
+                        : [];
+
+                if (coincidencias.length === 1) {
+                    setBuscando(false);
+                    await seleccionarSocio(coincidencias[0]);
+                    return;
+                }
+
+                if (coincidencias.length > 1) {
+                    setResultadosBusqueda(coincidencias);
+                    setMostrarResultados(true);
+                    notifications.show({
+                        title: 'Varios socios encontrados',
+                        message: 'Selecciona al socio de la lista para registrar su acceso.',
+                        color: 'blue',
+                    });
+                    return;
+                }
+
+                mostrarSemaforo({
+                    acceso: false,
+                    codigo: 'NO_ENCONTRADO',
+                    mensaje: `No se encontró ningún socio con "${valor}"`,
+                    cliente: null,
+                    membresia: null,
+                });
+            } catch (err) {
+                console.error('Error buscando socio:', err);
+                mostrarSemaforo({
+                    acceso: false,
+                    codigo: 'ERROR',
+                    mensaje: err.message || 'Error al buscar socio por nombre',
+                    cliente: null,
+                    membresia: null,
+                });
+            } finally {
+                setBuscando(false);
+            }
+            return;
+        }
+
         setBusqueda('');
         setMostrarResultados(false);
-        setSocioSeleccionado(null);
-        setValidacionSocioManual(null);
 
         try {
             setBuscando(true);
@@ -382,115 +435,37 @@ export function ControlAcceso() {
         }
     };
 
-    const calcularDiasRestantesCalendario = (fechaFin) => {
-        if (!fechaFin) return 0;
-        const fin = new Date(fechaFin);
-        if (Number.isNaN(fin.getTime())) return 0;
-        const hoy = new Date();
-        const hoyUtc = Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
-        const finUtc = Date.UTC(fin.getUTCFullYear(), fin.getUTCMonth(), fin.getUTCDate());
-        return Math.max(0, Math.round((finUtc - hoyUtc) / (1000 * 60 * 60 * 24)));
-    };
-
-    // Seleccionar socio desde la lista desplegable para revisión manual
+    // Registrar acceso inmediato al seleccionar socio desde la barra de búsqueda (sin confirmación)
     const seleccionarSocio = async (cliente) => {
-        setSocioSeleccionado(cliente);
-        setValidacionSocioManual(null);
+        if (!cliente) return;
         setMostrarResultados(false);
         setBusqueda('');
-        setObservacionesIngreso('');
 
         try {
-            setValidandoMembresia(true);
-            const res = await api.clienteMembresia.obtenerActivaPorCliente(cliente.id);
-            const membresiaActiva = res.data;
+            setBuscando(true);
+            const res = await api.asistencia.validarYRegistrar(
+                cliente.id,
+                observacionesIngreso
+            );
 
-            if (membresiaActiva && membresiaActiva.estadoMembresia?.nombre === 'Vigente') {
-                const diasRestantes = calcularDiasRestantesCalendario(membresiaActiva.fechaFin);
-
-                setValidacionSocioManual({
-                    acceso: true,
-                    membresia: membresiaActiva,
-                    diasRestantes,
-                    fechaExpiracion: membresiaActiva.fechaFin,
-                });
+            if (res.responseFlag === 0 && res.data) {
+                const data = res.data;
+                const diasRestantes = data.diasRestantes ?? 0;
+                const advertencia = data.acceso && diasRestantes <= 3;
+                const nombreSocio = `${cliente.nombre} ${cliente.apellidoPaterno} ${cliente.apellidoMaterno || ''}`.trim();
 
                 mostrarSemaforo({
                     acceso: true,
                     codigo: 'ACCESO_AUTORIZADO',
-                    mensaje: 'Membresía Vigente - Listo para confirmar ingreso',
-                    cliente,
-                    membresia: membresiaActiva,
+                    mensaje: 'Acceso Registrado - Membresía Vigente',
+                    cliente: data.cliente || cliente,
+                    membresia: data.membresia,
                     diasRestantes,
-                    fechaExpiracion: membresiaActiva.fechaFin,
-                    advertencia: diasRestantes <= 3,
-                    metodo: 'Búsqueda Manual'
-                });
-            } else {
-                const resHistorial = await api.clienteMembresia.obtenerHistorialPorCliente(cliente.id);
-                const historial = Array.isArray(resHistorial.data) ? resHistorial.data : [];
-                const ultima = historial.length > 0 ? historial[0] : null;
-
-                let mensajeDetalle = 'Membresía Inexistente o Sin Asignar';
-                if (ultima && ultima.fechaFin) {
-                    const f = new Date(ultima.fechaFin);
-                    const d = String(f.getUTCDate()).padStart(2, '0');
-                    const m = String(f.getUTCMonth() + 1).padStart(2, '0');
-                    const y = f.getUTCFullYear();
-                    mensajeDetalle = `Membresía Vencida el ${d}/${m}/${y}`;
-                }
-
-                setValidacionSocioManual({
-                    acceso: false,
-                    membresia: ultima,
-                    diasRestantes: 0,
-                    fechaExpiracion: ultima?.fechaFin || null,
+                    fechaExpiracion: data.fechaExpiracion,
+                    advertencia,
+                    metodo: 'Búsqueda de Socio'
                 });
 
-                mostrarSemaforo({
-                    acceso: false,
-                    codigo: 'ACCESO_DENEGADO',
-                    mensaje: `Acceso Denegado - ${mensajeDetalle}`,
-                    cliente,
-                    membresia: ultima,
-                    diasRestantes: 0,
-                    fechaExpiracion: ultima?.fechaFin || null,
-                    advertencia: false,
-                    metodo: 'Búsqueda Manual'
-                });
-            }
-        } catch (err) {
-            console.error('Error pre-validando membresía:', err);
-            setValidacionSocioManual({
-                acceso: false,
-                membresia: null,
-                diasRestantes: 0,
-                fechaExpiracion: null,
-            });
-            mostrarSemaforo({
-                acceso: false,
-                codigo: 'ERROR',
-                mensaje: 'Error al verificar vigencia de membresía',
-                cliente
-            });
-        } finally {
-            setValidandoMembresia(false);
-        }
-    };
-
-    // Confirmar ingreso manual de socio previamente seleccionado
-    const confirmarIngresoManual = async () => {
-        if (!socioSeleccionado) return;
-
-        try {
-            setRegistrandoIngreso(true);
-            const res = await api.asistencia.validarYRegistrar(
-                socioSeleccionado.id,
-                observacionesIngreso
-            );
-
-            if (res.responseFlag === 0) {
-                const nombreSocio = `${socioSeleccionado.nombre} ${socioSeleccionado.apellidoPaterno}`;
                 notifications.show({
                     title: 'Acceso Registrado',
                     message: `Bienvenido(a), ${nombreSocio}. Asistencia guardada.`,
@@ -498,33 +473,51 @@ export function ControlAcceso() {
                     icon: <IconCheck size={18} />
                 });
 
-                setSocioSeleccionado(null);
-                setValidacionSocioManual(null);
-                setObservacionesIngreso('');
                 setRefreshHistorialKey((k) => k + 1);
-                enfocarBusqueda();
             } else {
-                throw new Error(res.message);
+                throw new Error(res.message || 'Membresía no vigente');
             }
         } catch (err) {
+            console.error('Error registrando acceso de socio:', err);
+            const dataError = err.data?.data ?? err.response?.data?.data;
+            const mensajeError =
+                err.data?.message ||
+                err.response?.data?.message ||
+                err.message ||
+                'Acceso denegado: membresía no vigente o vencida';
+
+            // Cuando el acceso es denegado, enriquecer el cliente con fotoUrl si viene en el error
+            const clienteError = dataError?.cliente || null;
+            // Si no hay foto en dataError.cliente, usar la del objeto de búsqueda original
+            if (clienteError && !clienteError.usuario && cliente.usuario) {
+                clienteError.usuario = cliente.usuario;
+            }
+            mostrarSemaforo({
+                acceso: false,
+                codigo: 'ACCESO_DENEGADO',
+                mensaje: mensajeError,
+                cliente: clienteError || cliente,
+                membresia: dataError?.membresia || null,
+                diasRestantes: 0,
+                fechaExpiracion: dataError?.membresia?.fechaFin || null,
+                advertencia: false,
+                metodo: 'Búsqueda de Socio'
+            });
+
             notifications.show({
-                title: 'No se pudo registrar el acceso',
-                message: err.message || 'Membresía no vigente o error interno.',
+                title: 'Acceso Denegado',
+                message: mensajeError,
                 color: 'red',
                 icon: <IconCircleX size={18} />
             });
         } finally {
-            setRegistrandoIngreso(false);
+            setBuscando(false);
+            setObservacionesIngreso('');
+            enfocarBusqueda();
         }
     };
 
-    const cancelarSeleccion = () => {
-        setSocioSeleccionado(null);
-        setValidacionSocioManual(null);
-        setResultadoSemaforo(null);
-        setObservacionesIngreso('');
-        enfocarBusqueda();
-    };
+    const formatoIdentificador = (id) => `#${String(id || 0).padStart(5, '0')}`;
 
     return (
         <Stack gap="md">
@@ -594,98 +587,6 @@ export function ControlAcceso() {
                 {/* ─── TAB 1: RECEPCIÓN Y ENTRADA ───────────────────────────────────── */}
                 <Tabs.Panel value="recepcion">
                     <Stack gap="lg">
-                        {/* ─── SEMÁFORO VISUAL PROMINENTE (FLASH BANNER) ─── */}
-                        {resultadoSemaforo && (
-                            <Paper
-                                p="lg"
-                                radius="md"
-                                shadow="md"
-                                withBorder
-                                style={{
-                                    backgroundColor: resultadoSemaforo.acceso ? '#f0fdf4' : '#fef2f2',
-                                    borderColor: resultadoSemaforo.acceso ? '#86efac' : '#fca5a5',
-                                    borderLeft: `10px solid ${resultadoSemaforo.acceso ? '#16a34a' : '#dc2626'}`,
-                                    transition: 'all 0.3s ease'
-                                }}
-                            >
-                                <Group justify="space-between" align="center" wrap="wrap" gap="md">
-                                    <Group gap="md">
-                                        <ThemeIcon
-                                            size={60}
-                                            radius="xl"
-                                            variant="filled"
-                                            color={resultadoSemaforo.acceso ? 'green' : 'red'}
-                                            style={{
-                                                boxShadow: `0 0 20px ${resultadoSemaforo.acceso ? 'rgba(22, 163, 74, 0.4)' : 'rgba(220, 38, 38, 0.4)'}`
-                                            }}
-                                        >
-                                            {resultadoSemaforo.acceso ? (
-                                                <IconCircleCheck size={40} />
-                                            ) : (
-                                                <IconCircleX size={40} />
-                                            )}
-                                        </ThemeIcon>
-
-                                        <div>
-                                            <Group gap="xs" mb={4}>
-                                                <Badge
-                                                    size="md"
-                                                    variant="filled"
-                                                    color={resultadoSemaforo.acceso ? 'green' : 'red'}
-                                                >
-                                                    {resultadoSemaforo.acceso ? 'ACCESO AUTORIZADO' : 'ACCESO DENEGADO'}
-                                                </Badge>
-                                                {resultadoSemaforo.metodo && (
-                                                    <Badge size="sm" variant="light" color="gray">
-                                                        {resultadoSemaforo.metodo}
-                                                    </Badge>
-                                                )}
-                                                {resultadoSemaforo.advertencia && (
-                                                    <Badge size="sm" variant="filled" color="yellow" leftSection={<IconAlertTriangle size={12} />}>
-                                                        ¡Vence pronto!
-                                                    </Badge>
-                                                )}
-                                            </Group>
-
-                                            <Title order={3} c={resultadoSemaforo.acceso ? 'green.9' : 'red.9'}>
-                                                {resultadoSemaforo.mensaje}
-                                            </Title>
-
-                                            {resultadoSemaforo.cliente && (
-                                                <Text size="sm" fw={600} c="dark" mt={2}>
-                                                    Socio: {resultadoSemaforo.cliente.nombre} {resultadoSemaforo.cliente.apellidoPaterno} {resultadoSemaforo.cliente.apellidoMaterno || ''}{resultadoSemaforo.cliente.correo ? ` (${resultadoSemaforo.cliente.correo})` : ''}
-                                                </Text>
-                                            )}
-
-                                            {resultadoSemaforo.membresia && resultadoSemaforo.acceso && (
-                                                <Group gap="md" mt={4}>
-                                                    <Text size="xs" c="dimmed">
-                                                        Plan: <b>{resultadoSemaforo.membresia.tipoMembresia?.nombre || 'General'}</b>
-                                                    </Text>
-                                                    <Text size="xs" c="dimmed">
-                                                        Vence el:{' '}
-                                                        <b>
-                                                            {new Date(resultadoSemaforo.fechaExpiracion).toLocaleDateString('es-MX', { timeZone: 'UTC' })}
-                                                        </b>{' '}
-                                                        ({resultadoSemaforo.diasRestantes === 0 ? 'Hoy' : `${resultadoSemaforo.diasRestantes} días restantes`})
-                                                    </Text>
-                                                </Group>
-                                            )}
-                                        </div>
-                                    </Group>
-
-                                    <Button
-                                        variant="subtle"
-                                        color={resultadoSemaforo.acceso ? 'green' : 'red'}
-                                        onClick={() => setResultadoSemaforo(null)}
-                                        size="sm"
-                                    >
-                                        Cerrar Semáforo
-                                    </Button>
-                                </Group>
-                            </Paper>
-                        )}
-
                         {/* Input Principal de Escaneo Rápido / Búsqueda */}
                         <Paper p="lg" radius="md" withBorder style={{ position: 'relative' }}>
                             <Group justify="space-between" align="center" mb="xs">
@@ -740,6 +641,21 @@ export function ControlAcceso() {
                                 >
                                     Validar Entrada
                                 </Button>
+                            </Group>
+
+                            {/* Campo opcional para observaciones del ingreso */}
+                            <Group justify="space-between" align="center" mt="xs">
+                                <TextInput
+                                    placeholder="Observaciones de ingreso (opcional, ej. casillero asignado)..."
+                                    value={observacionesIngreso}
+                                    onChange={(e) => setObservacionesIngreso(e.currentTarget.value)}
+                                    size="xs"
+                                    leftSection={<IconNotes size={14} color="#868e96" />}
+                                    style={{ flex: 1, maxWidth: 450 }}
+                                />
+                                <Text size="xs" c="dimmed">
+                                    💡 Al hacer clic en un socio o escanear QR, el acceso se registra automáticamente.
+                                </Text>
                             </Group>
 
                             {/* Lista desplegable de coincidencias */}
@@ -798,8 +714,8 @@ export function ControlAcceso() {
                                                         </div>
                                                     </Group>
 
-                                                    <Button size="xs" variant="light" color="apex">
-                                                        Seleccionar
+                                                    <Button size="xs" variant="light" color="green" leftSection={<IconCheck size={14} />}>
+                                                        Registrar Acceso
                                                     </Button>
                                                 </Group>
                                             );
@@ -808,101 +724,6 @@ export function ControlAcceso() {
                                 </Paper>
                             )}
                         </Paper>
-
-                        {/* Tarjeta de Confirmación Manual del Socio (si fue seleccionado por búsqueda) */}
-                        {socioSeleccionado && (
-                            <Paper
-                                p="lg"
-                                radius="md"
-                                withBorder
-                                style={{
-                                    borderTop: `6px solid ${
-                                        validacionSocioManual?.acceso ? '#2b8a3e' : '#c92a2a'
-                                    }`,
-                                    backgroundColor: '#ffffff'
-                                }}
-                            >
-                                <LoadingOverlay visible={validandoMembresia} overlayProps={{ blur: 1 }} />
-
-                                <Group justify="space-between" align="flex-start" mb="md">
-                                    <Group gap="md">
-                                        <Avatar
-                                            src={socioSeleccionado.usuario?.fotoUrl || null}
-                                            size={72}
-                                            radius="xl"
-                                            color="apex"
-                                            style={{
-                                                border: `3px solid ${
-                                                    validacionSocioManual?.acceso ? '#2b8a3e' : '#c92a2a'
-                                                }`
-                                            }}
-                                        >
-                                            {`${socioSeleccionado.nombre?.charAt(0) || ''}${socioSeleccionado.apellidoPaterno?.charAt(0) || ''}`.toUpperCase()}
-                                        </Avatar>
-
-                                        <div>
-                                            <Badge size="sm" variant="filled" color="dark" mb={4}>
-                                                Socio Seleccionado
-                                            </Badge>
-                                            <Title order={4}>
-                                                {`${socioSeleccionado.nombre} ${socioSeleccionado.apellidoPaterno} ${socioSeleccionado.apellidoMaterno || ''}`.trim()}
-                                            </Title>
-                                            <Group gap="md" mt={2}>
-                                                {socioSeleccionado.telefono && (
-                                                    <Group gap={4}>
-                                                        <IconPhone size={14} color="#868e96" />
-                                                        <Text size="xs" c="dimmed">{socioSeleccionado.telefono}</Text>
-                                                    </Group>
-                                                )}
-                                                {socioSeleccionado.correo && (
-                                                    <Group gap={4}>
-                                                        <IconMail size={14} color="#868e96" />
-                                                        <Text size="xs" c="dimmed">{socioSeleccionado.correo}</Text>
-                                                    </Group>
-                                                )}
-                                            </Group>
-                                        </div>
-                                    </Group>
-
-                                    <Button variant="subtle" color="gray" size="xs" onClick={cancelarSeleccion}>
-                                        Cambiar
-                                    </Button>
-                                </Group>
-
-                                <Divider my="sm" />
-
-                                <Textarea
-                                    label="Observaciones de ingreso"
-                                    placeholder="Incidencia, casillero asignado o nota del recepcionista (opcional)"
-                                    value={observacionesIngreso}
-                                    onChange={(e) => setObservacionesIngreso(e.currentTarget.value)}
-                                    minRows={2}
-                                    mb="md"
-                                    leftSection={<IconNotes size={16} stroke={1.5} />}
-                                />
-
-                                <Group justify="space-between" mt="md">
-                                    <Button variant="default" onClick={cancelarSeleccion}>
-                                        Cancelar
-                                    </Button>
-
-                                    <Button
-                                        size="md"
-                                        color={validacionSocioManual?.acceso ? 'green' : 'red'}
-                                        disabled={validandoMembresia || !validacionSocioManual?.acceso}
-                                        loading={registrandoIngreso}
-                                        leftSection={<IconCheck size={20} />}
-                                        onClick={confirmarIngresoManual}
-                                    >
-                                        {validandoMembresia
-                                            ? 'Validando membresía...'
-                                            : validacionSocioManual?.acceso
-                                                ? 'Confirmar Ingreso (Registrar Asistencia)'
-                                                : 'Ingreso Bloqueado (Membresía No Válida)'}
-                                    </Button>
-                                </Group>
-                            </Paper>
-                        )}
                     </Stack>
                 </Tabs.Panel>
 
@@ -911,6 +732,167 @@ export function ControlAcceso() {
                     <HistorialAsistencias refreshKey={refreshHistorialKey} />
                 </Tabs.Panel>
             </Tabs>
+
+            {/* ══ MODAL SEMÁFORO — tamaño compacto con cabecera azul del sistema y foto ampliada ══ */}
+            <Modal
+                opened={Boolean(resultadoSemaforo)}
+                onClose={() => {
+                    if (temporizadorSemaforo) clearTimeout(temporizadorSemaforo);
+                    setResultadoSemaforo(null);
+                    enfocarBusqueda();
+                }}
+                centered
+                size={520}
+                radius="lg"
+                zIndex={999999}
+                title={
+                    <Group gap="sm" align="center">
+                        {resultadoSemaforo?.acceso ? (
+                            <IconCircleCheck size={22} color="#4ade80" />
+                        ) : (
+                            <IconCircleX size={22} color="#f87171" />
+                        )}
+                        <div>
+                            <Text fw={700} size="md" c="#ffffff" lh={1.2}>
+                                {resultadoSemaforo?.acceso ? 'Acceso Autorizado' : 'Acceso Denegado'}
+                            </Text>
+                            <Text size="xs" c="rgba(255, 255, 255, 0.75)">
+                                Control de Accesos y Visitas — ApexGym
+                            </Text>
+                        </div>
+                    </Group>
+                }
+                styles={{
+                    header: {
+                        backgroundColor: 'var(--ag-color-secondary, #1B1F3A)',
+                        padding: '14px 20px',
+                    },
+                    body: {
+                        padding: '20px 24px',
+                    },
+                }}
+            >
+                {resultadoSemaforo && (() => {
+                    const color = resultadoSemaforo.acceso ? '#15803d' : '#b91c1c';
+                    const colorLight = resultadoSemaforo.acceso ? 'rgba(21,128,61,0.08)' : 'rgba(185,28,28,0.08)';
+                    const fotoUrl = resolverUrlImagen(
+                        resultadoSemaforo.cliente?.usuario?.fotoUrl ||
+                        resultadoSemaforo.cliente?.fotoUrl ||
+                        null
+                    );
+                    const iniciales = `${resultadoSemaforo.cliente?.nombre?.charAt(0) || ''}${resultadoSemaforo.cliente?.apellidoPaterno?.charAt(0) || ''}`.toUpperCase();
+
+                    return (
+                        <Stack align="center" gap="md">
+                            {/* Foto / Avatar ampliado */}
+                            <Avatar
+                                src={fotoUrl}
+                                size={200}
+                                radius={200}
+                                style={{
+                                    border: `5px solid ${color}`,
+                                    boxShadow: `0 0 30px ${resultadoSemaforo.acceso ? 'rgba(21,128,61,0.25)' : 'rgba(185,28,28,0.25)'}`,
+                                }}
+                            >
+                                <Text size="4rem" fw={700} c={color}>{iniciales}</Text>
+                            </Avatar>
+
+                            {/* Badges de estado y método */}
+                            <Group gap="xs" justify="center" wrap="wrap">
+                                <Badge size="md" variant="filled" color={resultadoSemaforo.acceso ? 'green' : 'red'} radius="sm">
+                                    {resultadoSemaforo.acceso ? 'ACCESO AUTORIZADO' : 'ACCESO DENEGADO'}
+                                </Badge>
+                                {resultadoSemaforo.metodo && (
+                                    <Badge size="sm" variant="light" color="gray" radius="sm">
+                                        {resultadoSemaforo.metodo}
+                                    </Badge>
+                                )}
+                                {resultadoSemaforo.advertencia && (
+                                    <Badge size="sm" variant="filled" color="yellow" radius="sm"
+                                        leftSection={<IconAlertTriangle size={13} />}>
+                                        ¡VENCE PRONTO!
+                                    </Badge>
+                                )}
+                            </Group>
+
+                            {/* Mensaje principal y Nombre del socio */}
+                            <Stack gap={2} align="center">
+                                <Title order={3} ta="center" c={color}>
+                                    {resultadoSemaforo.mensaje}
+                                </Title>
+                                {resultadoSemaforo.cliente && (
+                                    <Group gap="xs" align="center" justify="center">
+                                        <Text size="md" fw={700} c="dark">
+                                            {resultadoSemaforo.cliente.nombre} {resultadoSemaforo.cliente.apellidoPaterno} {resultadoSemaforo.cliente.apellidoMaterno || ''}
+                                        </Text>
+                                        <Badge size="xs" variant="outline" color="gray">
+                                            {formatoIdentificador(resultadoSemaforo.cliente.id)}
+                                        </Badge>
+                                    </Group>
+                                )}
+                            </Stack>
+
+                            {/* Tarjeta de membresía */}
+                            {resultadoSemaforo.membresia && (
+                                <Paper
+                                    p="xs"
+                                    px="md"
+                                    radius="md"
+                                    withBorder
+                                    style={{
+                                        width: '100%',
+                                        backgroundColor: colorLight,
+                                        borderColor: color
+                                    }}
+                                >
+                                    <Group justify="space-between" wrap="nowrap">
+                                        <div>
+                                            <Text size="10px" c="dimmed" fw={700}>PLAN</Text>
+                                            <Text size="sm" fw={700} c="dark">
+                                                {resultadoSemaforo.membresia.tipoMembresia?.nombre || 'General'}
+                                            </Text>
+                                        </div>
+                                        {resultadoSemaforo.fechaExpiracion && (
+                                            <div style={{ textAlign: 'right' }}>
+                                                <Text size="10px" c="dimmed" fw={700}>VENCE EL</Text>
+                                                <Text size="sm" fw={700} c="dark">
+                                                    {new Date(resultadoSemaforo.fechaExpiracion).toLocaleDateString('es-MX', { timeZone: 'UTC' })}
+                                                </Text>
+                                                <Text size="xs" c={resultadoSemaforo.advertencia ? 'orange' : 'dimmed'}>
+                                                    {resultadoSemaforo.diasRestantes === 0
+                                                        ? '⚠ Vence hoy'
+                                                        : `${resultadoSemaforo.diasRestantes} días restantes`}
+                                                </Text>
+                                            </div>
+                                        )}
+                                    </Group>
+                                </Paper>
+                            )}
+
+                            {/* Barra inferior: texto de auto-cierre y botón cerrar */}
+                            <Group justify="space-between" align="center" style={{ width: '100%' }} mt="xs">
+                                <Text size="xs" c="dimmed">
+                                    {resultadoSemaforo.acceso
+                                        ? '✓ Cerrando en 5 segundos...'
+                                        : '⚠ Cerrando en 7 segundos...'}
+                                </Text>
+                                <Button
+                                    size="xs"
+                                    variant="subtle"
+                                    color="gray"
+                                    onClick={() => {
+                                        if (temporizadorSemaforo) clearTimeout(temporizadorSemaforo);
+                                        setResultadoSemaforo(null);
+                                        enfocarBusqueda();
+                                    }}
+                                >
+                                    Cerrar
+                                </Button>
+                            </Group>
+                        </Stack>
+                    );
+                })()}
+            </Modal>
 
             {/* Modal de Cámara Web para Escaneo de Códigos QR */}
             <Modal
