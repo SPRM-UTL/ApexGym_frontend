@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     Paper,
     SimpleGrid,
@@ -7,44 +7,64 @@ import {
     ThemeIcon,
     Badge,
     TextInput,
-    Select,
-    Table,
-    Pagination,
     Stack,
-    LoadingOverlay,
-    Button,
     Card
 } from '@mantine/core';
 import {
     IconUsersGroup,
     IconIdBadge2,
     IconTicket,
-    IconSearch,
-    IconRefresh,
     IconCalendar,
     IconCheck,
     IconClock
 } from '@tabler/icons-react';
 import { api } from '../../scripts/services/api.js';
+import { TablaRegistros } from '../../components/TablaRegistros/TablaRegistros.jsx';
+
+const COLUMNAS_HISTORIAL = [
+    { key: 'nombre', label: 'Nombre Completo', sortable: true, filterable: true },
+    { key: 'hora', label: 'Hora', sortable: true, filterable: true },
+    { key: 'tipoBadge', label: 'Tipo', sortable: true, filterable: true },
+    { key: 'detalle', label: 'Membresía / Pase', sortable: true, filterable: true },
+    { key: 'estatus', label: 'Estatus', sortable: true, filterable: true },
+    { key: 'observaciones', label: 'Observaciones', sortable: false, filterable: true },
+];
+
+const FILTROS_HISTORIAL = [
+    {
+        key: 'tipo',
+        label: 'Tipo de acceso',
+        type: 'select',
+        placeholder: 'Todos los tipos',
+        options: [
+            { value: 'SOCIO', label: 'Solo Socios' },
+            { value: 'VISITA', label: 'Solo Visitas' },
+        ],
+        getValue: (registro) => registro.tipo,
+    },
+];
+
+function obtenerFechaLocalISO() {
+    const ahora = new Date();
+    const anio = ahora.getFullYear();
+    const mes = String(ahora.getMonth() + 1).padStart(2, '0');
+    const dia = String(ahora.getDate()).padStart(2, '0');
+    return `${anio}-${mes}-${dia}`;
+}
 
 export function HistorialAsistencias({ refreshKey = 0 }) {
     const [cargando, setCargando] = useState(true);
     const [asistencias, setAsistencias] = useState([]);
     const [visitas, setVisitas] = useState([]);
-    const [filtroTipo, setFiltroTipo] = useState('TODOS');
-    const [busqueda, setBusqueda] = useState('');
-    const [fechaSeleccionada, setFechaSeleccionada] = useState(
-        new Date().toISOString().split('T')[0]
-    );
-    const [paginaActual, setPaginaActual] = useState(1);
-    const elementosPorPagina = 10;
+    const [fechaSeleccionada, setFechaSeleccionada] = useState(obtenerFechaLocalISO);
 
-    const cargarDatos = async () => {
+    const cargarDatos = useCallback(async () => {
         try {
             setCargando(true);
+            const fechaConsulta = fechaSeleccionada || obtenerFechaLocalISO();
             const [resAsis, resVis] = await Promise.all([
-                api.asistencia.obtenerHoy(fechaSeleccionada),
-                api.visita.obtenerPorPeriodo(fechaSeleccionada, fechaSeleccionada)
+                api.asistencia.obtenerHoy(fechaConsulta),
+                api.visita.obtenerPorPeriodo(fechaConsulta, fechaConsulta)
             ]);
 
             if (resAsis.responseFlag === 0 && resAsis.data) {
@@ -58,11 +78,11 @@ export function HistorialAsistencias({ refreshKey = 0 }) {
         } finally {
             setCargando(false);
         }
-    };
+    }, [fechaSeleccionada]);
 
     useEffect(() => {
         cargarDatos();
-    }, [fechaSeleccionada, refreshKey]);
+    }, [cargarDatos, refreshKey]);
 
     // Combinar accesos (Socios + Visitas) ordenados por fechaHora descendente
     const accesosCombinados = useMemo(() => {
@@ -74,9 +94,9 @@ export function HistorialAsistencias({ refreshKey = 0 }) {
                 ? `${a.cliente.nombre} ${a.cliente.apellidoPaterno} ${a.cliente.apellidoMaterno || ''}`.trim()
                 : 'Socio no identificado',
             detalle: a.clienteMembresia?.tipoMembresia?.nombre || 'Membresía activa',
-            estatus: 'Acceso Autorizado',
+            estatusTexto: 'Acceso Autorizado',
             estatusColor: 'green',
-            observaciones: a.observaciones || '-'
+            observaciones: a.observaciones || '—'
         }));
 
         const listaVisitas = visitas.map((v) => ({
@@ -85,39 +105,55 @@ export function HistorialAsistencias({ refreshKey = 0 }) {
             fechaHora: new Date(v.fechaHora),
             nombre: v.nombreVisitante,
             detalle: `${v.tipoVisita?.nombre || 'Visita general'} ($${Number(v.costo || 0).toFixed(2)})`,
-            estatus: 'Pase Temporal',
+            estatusTexto: 'Pase Temporal',
             estatusColor: 'apex',
-            observaciones: v.observaciones || '-'
+            observaciones: v.observaciones || '—'
         }));
 
         const todos = [...listaSocios, ...listaVisitas];
         todos.sort((a, b) => b.fechaHora - a.fechaHora);
-        return todos;
-    }, [asistencias, visitas]);
 
-    // Filtros interactivos
-    const registrosFiltrados = useMemo(() => {
-        return accesosCombinados.filter((item) => {
-            if (filtroTipo !== 'TODOS' && item.tipo !== filtroTipo) {
-                return false;
-            }
-            if (busqueda.trim()) {
-                const q = busqueda.toLowerCase().trim();
-                const matchNombre = item.nombre.toLowerCase().includes(q);
-                const matchDetalle = item.detalle.toLowerCase().includes(q);
-                const matchObs = item.observaciones.toLowerCase().includes(q);
-                if (!matchNombre && !matchDetalle && !matchObs) return false;
-            }
-            return true;
+        return todos.map((item) => {
+            const horaStr = item.fechaHora.toLocaleTimeString('es-MX', {
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
+            });
+
+            return {
+                id: item.id,
+                tipo: item.tipo,
+                nombre: item.nombre,
+                hora: (
+                    <Group gap={4} wrap="nowrap">
+                        <IconClock size={14} color="#868e96" />
+                        <Text size="sm" fw={600}>{horaStr}</Text>
+                    </Group>
+                ),
+                tipoBadge: (
+                    <Badge
+                        variant="light"
+                        color={item.tipo === 'SOCIO' ? 'blue' : 'apex'}
+                        size="sm"
+                    >
+                        {item.tipo}
+                    </Badge>
+                ),
+                detalle: item.detalle,
+                estatus: (
+                    <Badge
+                        variant="filled"
+                        color={item.estatusColor}
+                        size="sm"
+                        leftSection={<IconCheck size={12} />}
+                    >
+                        {item.estatusTexto}
+                    </Badge>
+                ),
+                observaciones: item.observaciones,
+            };
         });
-    }, [accesosCombinados, filtroTipo, busqueda]);
-
-    // Paginación
-    const totalPaginas = Math.ceil(registrosFiltrados.length / elementosPorPagina) || 1;
-    const registrosPaginados = useMemo(() => {
-        const inicio = (paginaActual - 1) * elementosPorPagina;
-        return registrosFiltrados.slice(inicio, inicio + elementosPorPagina);
-    }, [registrosFiltrados, paginaActual]);
+    }, [asistencias, visitas]);
 
     // Métricas del aforo
     const totalSocios = asistencias.length;
@@ -125,8 +161,7 @@ export function HistorialAsistencias({ refreshKey = 0 }) {
     const totalAforo = totalSocios + totalVisitas;
 
     return (
-        <Stack gap="lg" style={{ position: 'relative' }}>
-            <LoadingOverlay visible={cargando} overlayProps={{ blur: 1 }} />
+        <Stack gap="lg">
 
             {/* Tarjetas de métricas superiores */}
             <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
@@ -170,147 +205,34 @@ export function HistorialAsistencias({ refreshKey = 0 }) {
                 </Card>
             </SimpleGrid>
 
-            {/* Barra de filtros */}
+            {/* Selector de fecha */}
             <Paper p="md" radius="md" withBorder>
-                <Group justify="space-between" wrap="wrap" gap="md">
-                    <Group gap="sm" wrap="wrap">
-                        <TextInput
-                            placeholder="Buscar por nombre o membresía..."
-                            value={busqueda}
-                            onChange={(e) => {
-                                setBusqueda(e.currentTarget.value);
-                                setPaginaActual(1);
-                            }}
-                            leftSection={<IconSearch size={16} stroke={1.5} />}
-                            style={{ width: 280 }}
-                        />
-
-                        <Select
-                            value={filtroTipo}
-                            onChange={(val) => {
-                                setFiltroTipo(val || 'TODOS');
-                                setPaginaActual(1);
-                            }}
-                            data={[
-                                { value: 'TODOS', label: 'Todos los tipos' },
-                                { value: 'SOCIO', label: 'Solo Socios' },
-                                { value: 'VISITA', label: 'Solo Visitas' }
-                            ]}
-                            style={{ width: 180 }}
-                        />
-
-                        <TextInput
-                            type="date"
-                            value={fechaSeleccionada}
-                            onChange={(e) => {
-                                setFechaSeleccionada(e.currentTarget.value);
-                                setPaginaActual(1);
-                            }}
-                            leftSection={<IconCalendar size={16} stroke={1.5} />}
-                            style={{ width: 170 }}
-                        />
-                    </Group>
-
-                    <Button
-                        variant="subtle"
-                        color="apex"
-                        onClick={cargarDatos}
-                        leftSection={<IconRefresh size={16} />}
-                        size="sm"
-                    >
-                        Actualizar
-                    </Button>
+                <Group justify="space-between" align="center" wrap="wrap" gap="md">
+                    <TextInput
+                        type="date"
+                        label="Fecha de consulta"
+                        value={fechaSeleccionada}
+                        onChange={(e) => setFechaSeleccionada(e.currentTarget.value)}
+                        leftSection={<IconCalendar size={16} stroke={1.5} />}
+                        style={{ width: 200 }}
+                    />
+                    <Text size="xs" c="dimmed">
+                        Mostrando accesos registrados el {fechaSeleccionada || obtenerFechaLocalISO()}
+                    </Text>
                 </Group>
             </Paper>
 
-            {/* Tabla de accesos */}
-            <Paper radius="md" withBorder style={{ overflow: 'hidden' }}>
-                <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
-                    <Table.Thead style={{ backgroundColor: '#f8f9fa' }}>
-                        <Table.Tr>
-                            <Table.Th style={{ width: 110 }}>Hora</Table.Th>
-                            <Table.Th style={{ width: 120 }}>Tipo</Table.Th>
-                            <Table.Th>Nombre Completo</Table.Th>
-                            <Table.Th>Membresía / Pase</Table.Th>
-                            <Table.Th style={{ width: 170 }}>Estatus</Table.Th>
-                            <Table.Th>Observaciones</Table.Th>
-                        </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                        {registrosPaginados.length === 0 ? (
-                            <Table.Tr>
-                                <Table.Td colSpan={6} align="center" style={{ padding: '32px 16px' }}>
-                                    <Text c="dimmed" size="sm">
-                                        No se encontraron registros de acceso para la fecha y filtros seleccionados.
-                                    </Text>
-                                </Table.Td>
-                            </Table.Tr>
-                        ) : (
-                            registrosPaginados.map((item) => {
-                                const horaStr = item.fechaHora.toLocaleTimeString('es-MX', {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                    hour12: true
-                                });
-
-                                return (
-                                    <Table.Tr key={item.id}>
-                                        <Table.Td>
-                                            <Group gap={4} wrap="nowrap">
-                                                <IconClock size={14} color="#868e96" />
-                                                <Text size="sm" fw={600}>{horaStr}</Text>
-                                            </Group>
-                                        </Table.Td>
-                                        <Table.Td>
-                                            <Badge
-                                                variant="light"
-                                                color={item.tipo === 'SOCIO' ? 'blue' : 'apex'}
-                                                size="sm"
-                                            >
-                                                {item.tipo}
-                                            </Badge>
-                                        </Table.Td>
-                                        <Table.Td>
-                                            <Text fw={600} size="sm">{item.nombre}</Text>
-                                        </Table.Td>
-                                        <Table.Td>
-                                            <Text size="sm" c="dimmed">{item.detalle}</Text>
-                                        </Table.Td>
-                                        <Table.Td>
-                                            <Badge
-                                                variant="filled"
-                                                color={item.estatusColor}
-                                                size="sm"
-                                                leftSection={<IconCheck size={12} />}
-                                            >
-                                                {item.estatus}
-                                            </Badge>
-                                        </Table.Td>
-                                        <Table.Td>
-                                            <Text size="xs" c="dimmed">{item.observaciones}</Text>
-                                        </Table.Td>
-                                    </Table.Tr>
-                                );
-                            })
-                        )}
-                    </Table.Tbody>
-                </Table>
-
-                {totalPaginas > 1 && (
-                    <Group justify="space-between" p="md" style={{ borderTop: '1px solid #e9ecef' }}>
-                        <Text size="xs" c="dimmed">
-                            Mostrando {registrosPaginados.length} de {registrosFiltrados.length} entradas
-                        </Text>
-                        <Pagination
-                            value={paginaActual}
-                            onChange={setPaginaActual}
-                            total={totalPaginas}
-                            color="apex"
-                            size="sm"
-                        />
-                    </Group>
-                )}
-            </Paper>
+            {/* Datatable adaptativo */}
+            <TablaRegistros
+                data={accesosCombinados}
+                columns={COLUMNAS_HISTORIAL}
+                filters={FILTROS_HISTORIAL}
+                loading={cargando}
+                onReload={cargarDatos}
+                headerVariant="neutral"
+                entityLabel="acceso"
+                pageSizeOptions={[10, 25, 50]}
+            />
         </Stack>
     );
 }

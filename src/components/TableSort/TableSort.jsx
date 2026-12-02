@@ -305,6 +305,7 @@ export function TableSort({
     const [pageSize, setPageSize] = useState(pageSizeOptions[0] ?? 10);
     const [page, setPage] = useState(1);
     const [selectedIds, setSelectedIds] = useState(() => new Set());
+    const [expandedIds, setExpandedIds] = useState(() => new Set());
 
 
     /**Muestra o cierra el filtro */
@@ -518,6 +519,47 @@ export function TableSort({
         setReverseSortDirection(reversed);
         setSortBy(field);
     };
+
+    const toggleExpand = (id) => {
+        setExpandedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    const mobileLayout = useMemo(() => {
+        const statusColumn =
+            columns.find(
+                (col) =>
+                    col.format === 'status' ||
+                    /^(estado|estadoBadge|estatus)$/i.test(col.key)
+            ) ?? null;
+        const nonStatusColumns = columns.filter((col) => col !== statusColumn);
+        const firstCol = nonStatusColumns[0];
+        const isIdentifierFirst =
+            firstCol &&
+            nonStatusColumns.length >= 2 &&
+            (/^(numero|folio|folioTexto|codigo|codigoBarras)$/i.test(firstCol.key) ||
+                firstCol.label === '#');
+
+        const titleColumn = isIdentifierFirst
+            ? nonStatusColumns[1]
+            : (firstCol ?? statusColumn ?? null);
+        const subtitleColumn = isIdentifierFirst ? firstCol : null;
+        const detailColumns = isIdentifierFirst
+            ? nonStatusColumns.slice(2)
+            : nonStatusColumns.filter((col) => col !== titleColumn);
+        const showStatusInHeader = Boolean(statusColumn && statusColumn !== titleColumn);
+
+        return {
+            titleColumn,
+            subtitleColumn,
+            statusColumn: showStatusInHeader ? statusColumn : null,
+            detailColumns,
+        };
+    }, [columns]);
 
     const idsOnPage = pageRows.map((row, i) => rowId(row, pageStart + i));
     const allPageSelected = idsOnPage.length > 0 && idsOnPage.every((id) => selectedIds.has(id));
@@ -904,6 +946,144 @@ export function TableSort({
                     </Table.Tbody>
                 </Table>
             </ScrollArea>
+
+            <div className={classes.mobileList}>
+                {pageRows.length > 0 ? (
+                    pageRows.map((fila, index) => {
+                        const absoluteIndex = pageStart + index;
+                        const id = rowId(fila, absoluteIndex);
+                        const selected = selectedIds.has(id);
+                        const isExpanded = expandedIds.has(id);
+                        const hasActions = Boolean(onEditar || onEliminar || renderAcciones);
+                        const canExpand = mobileLayout.detailColumns.length > 0 || hasActions;
+
+                        return (
+                            <div
+                                key={id}
+                                className={classes.mobileCard}
+                                data-selected={selected || undefined}
+                                data-expanded={isExpanded || undefined}
+                            >
+                                <div
+                                    className={classes.mobileCardHeader}
+                                    role={canExpand ? 'button' : undefined}
+                                    tabIndex={canExpand ? 0 : undefined}
+                                    aria-expanded={canExpand ? isExpanded : undefined}
+                                    onClick={canExpand ? () => toggleExpand(id) : undefined}
+                                    onKeyDown={
+                                        canExpand
+                                            ? (e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    toggleExpand(id);
+                                                }
+                                            }
+                                            : undefined
+                                    }
+                                >
+                                    <div className={classes.mobileCardMain}>
+                                        {enableSelection && (
+                                            <Checkbox
+                                                checked={selected}
+                                                onChange={() => toggleRow(id)}
+                                                onClick={(e) => e.stopPropagation()}
+                                                size="xs"
+                                            />
+                                        )}
+                                        <div className={classes.mobileCardTitles}>
+                                            {mobileLayout.titleColumn && (
+                                                <div className={classes.mobileCardTitle}>
+                                                    {renderCellValue(
+                                                        fila[mobileLayout.titleColumn.key],
+                                                        mobileLayout.titleColumn
+                                                    )}
+                                                </div>
+                                            )}
+                                            {mobileLayout.subtitleColumn && (
+                                                <div className={classes.mobileCardSubtitle}>
+                                                    {renderCellValue(
+                                                        fila[mobileLayout.subtitleColumn.key],
+                                                        mobileLayout.subtitleColumn
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className={classes.mobileCardMeta}>
+                                        {mobileLayout.statusColumn && (
+                                            <div className={classes.mobileCardStatus}>
+                                                {renderCellValue(
+                                                    fila[mobileLayout.statusColumn.key],
+                                                    mobileLayout.statusColumn
+                                                )}
+                                            </div>
+                                        )}
+                                        {canExpand && (
+                                            <span className={classes.mobileChevron} aria-hidden="true">
+                                                {isExpanded ? (
+                                                    <IconChevronUp size={16} stroke={1.8} />
+                                                ) : (
+                                                    <IconChevronDown size={16} stroke={1.8} />
+                                                )}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {canExpand && isExpanded && (
+                                    <div className={classes.mobileCardBody}>
+                                        {mobileLayout.detailColumns.length > 0 && (
+                                            <div className={classes.mobileDetails}>
+                                                {mobileLayout.detailColumns.map((col) => (
+                                                    <div key={col.key} className={classes.mobileDetailRow}>
+                                                        <span className={classes.mobileDetailLabel}>{col.label}</span>
+                                                        <span className={classes.mobileDetailValue}>
+                                                            {renderCellValue(fila[col.key], col)}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                        {hasActions && (
+                                            <div className={classes.mobileCardActions}>
+                                                {renderAcciones && renderAcciones(fila)}
+                                                {onEditar && (
+                                                    <Button
+                                                        variant="default"
+                                                        size="xs"
+                                                        radius="md"
+                                                        leftSection={<IconEdit size={14} stroke={1.8} />}
+                                                        onClick={() => onEditar(fila)}
+                                                        className={classes.mobileActionButton}
+                                                    >
+                                                        Editar
+                                                    </Button>
+                                                )}
+                                                {onEliminar && (
+                                                    <Button
+                                                        variant="light"
+                                                        color="red"
+                                                        size="xs"
+                                                        radius="md"
+                                                        leftSection={<IconTrash size={14} stroke={1.8} />}
+                                                        onClick={() => onEliminar(fila)}
+                                                        className={classes.mobileActionButton}
+                                                    >
+                                                        Eliminar
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })
+                ) : (
+                    <div className={classes.mobileEmpty}>No se encontraron resultados</div>
+                )}
+            </div>
 
             <div className={classes.footer}>
                 <span>
