@@ -9,33 +9,28 @@ html,body{
 
 .wrapper {
     height: 100vh;
+    height: 100dvh;
     width: 100%;
     min-height: 100vh;
-    align-items: stretch;
-    justify-content: center;
-    isolation: isolate;
-    position: relative;
-    /**
-    background: linear-gradient(
-        135deg,
-        var(--ag-color-secondary) 0%,
-        var(--ag-color-black) 55%,
-        #0d1020 100%
-    );*/
+    min-height: 100dvh;
     display: flex;
     align-items: stretch;
     justify-content: flex-start;
     isolation: isolate;
     position: relative;
+    overflow: hidden;
 }
 
 .form {
     border-right: 1px solid var(--ag-color-border);
     height: calc(100vh - 40px);
+    height: calc(100dvh - 40px);
     max-height: 100%;
     min-height: 70%;
-    width: 100%;
+    width: calc(100% - 40px);
     max-width: 500px;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 40px 30px;
     background-color: var(--ag-color-surface-elevated);
     box-shadow: 8px 0 32px rgba(5, 6, 10, 0.2);
@@ -53,6 +48,7 @@ html,body{
     display: flex;
     justify-content: center;
     align-items: center;
+    width: 100%;
     margin-bottom: 24px;
 }
 
@@ -63,9 +59,22 @@ html,body{
     }
 }
 
+@media(max-width: 576px){
+    .form {
+        width: calc(100% - 24px);
+        height: calc(100vh - 24px);
+        height: calc(100dvh - 24px);
+        margin: 12px;
+        padding: 32px 20px;
+    }
+}
+
 .brandIcon {
-    height: clamp(60px, 16vw, 180px);
-    width: auto;
+    display: block;
+    width: min(82%, 360px);
+    max-width: 100%;
+    height: auto;
+    max-height: 170px;
     object-fit: contain;
     opacity: 1;
 }
